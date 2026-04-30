@@ -869,14 +869,42 @@ def get_pending(sender):
 def delete_pending(pid):
     with db_connect() as c: c.execute("DELETE FROM pending WHERE id=?",(pid,))
 
+def delete_pending_for_sender(sender):
+    with db_connect() as c: c.execute("DELETE FROM pending WHERE sender=?",(sender,))
+
 # ── Vendor helpers ──
 def get_vendor(sender):
     with db_connect() as c: return c.execute("SELECT * FROM vendors WHERE sender=?",(sender,)).fetchone()
 def save_vendor(sender,name,gstin,phone,ca_phone,ca_id=None,address="Raipur (C.G.)",email="",state="",state_code="",bank_name="",bank_account_no="",bank_ifsc="",terms_text=""):
     with db_connect() as c:
-        c.execute("""INSERT OR REPLACE INTO vendors(sender,name,gstin,address,phone,ca_phone,ca_id,email,state,state_code,bank_name,bank_account_no,bank_ifsc,terms_text)
-                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                  (sender,name.strip().title(),gstin.strip().upper(),address.strip(),phone.strip(),ca_phone.strip(),ca_id,email.strip(),state.strip(),state_code.strip(),bank_name.strip(),bank_account_no.strip(),bank_ifsc.strip(),terms_text.strip()))
+        existing = c.execute("SELECT id FROM vendors WHERE sender=?", (sender,)).fetchone()
+        clean_name = name.strip().title()
+        clean_gstin = gstin.strip().upper()
+        clean_address = address.strip()
+        clean_phone = phone.strip()
+        clean_ca_phone = ca_phone.strip()
+        clean_email = email.strip()
+        clean_state = state.strip()
+        clean_state_code = state_code.strip()
+        clean_bank_name = bank_name.strip()
+        clean_bank_account_no = bank_account_no.strip()
+        clean_bank_ifsc = bank_ifsc.strip().upper()
+        clean_terms_text = terms_text.strip()
+        if existing:
+            c.execute("""UPDATE vendors
+                         SET name=?,gstin=?,address=?,phone=?,ca_phone=?,ca_id=?,email=?,state=?,state_code=?,bank_name=?,bank_account_no=?,bank_ifsc=?,terms_text=?
+                         WHERE sender=?""",
+                      (clean_name,clean_gstin,clean_address,clean_phone,clean_ca_phone,ca_id,clean_email,clean_state,clean_state_code,clean_bank_name,clean_bank_account_no,clean_bank_ifsc,clean_terms_text,sender))
+        else:
+            c.execute("""INSERT INTO vendors(sender,name,gstin,address,phone,ca_phone,ca_id,email,state,state_code,bank_name,bank_account_no,bank_ifsc,terms_text)
+                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      (sender,clean_name,clean_gstin,clean_address,clean_phone,clean_ca_phone,ca_id,clean_email,clean_state,clean_state_code,clean_bank_name,clean_bank_account_no,clean_bank_ifsc,clean_terms_text))
+
+def restart_registration(sender):
+    REGISTERING.pop(sender, None)
+    delete_pending_for_sender(sender)
+    REGISTERING[sender] = {"step": 1, "data": {}}
+    return "Registration restart ho gaya.\n\nStep 1/4: Apni firm ka naam batayein\nExample: Moolchand Polymers"
 def update_vendor(vendor_id, name, gstin, phone, address="", email="", state="", state_code="", bank_name="", bank_account_no="", bank_ifsc="", terms_text=""):
     with db_connect() as c:
         c.execute("""UPDATE vendors
@@ -898,6 +926,11 @@ def get_all_vendors():
     with db_connect() as c: return c.execute("SELECT * FROM vendors ORDER BY name").fetchall()
 def get_vendor_by_id(vendor_id):
     with db_connect() as c: return c.execute("SELECT * FROM vendors WHERE id=?", (vendor_id,)).fetchone()
+def get_bill_counts_for_vendor(vendor_id):
+    with db_connect() as c:
+        total = c.execute("SELECT COUNT(*) FROM bills WHERE vendor_id=?", (vendor_id,)).fetchone()[0]
+        linked = c.execute("SELECT COUNT(*) FROM bills WHERE vendor_id=? AND ca_id IS NOT NULL", (vendor_id,)).fetchone()[0]
+    return total, linked
 def get_manageable_vendors_for_ca(ca):
     ca_id = ca[0]
     ca_phone = re.sub(r"\D", "", ca[4] or "")[-10:]
@@ -937,7 +970,7 @@ def handle_registration(sender,message):
         is_nil=upper in ["NILL","NIL","NO","NAHI"]
         if not is_gstin and not is_nil: return "GSTIN 15 digits ka hona chahiye.\nDobara bhejein ya 'NILL' likhein."
         state["data"]["gstin"]=upper if is_gstin else "UNREGISTERED"; state["step"]=3
-        return "Step 3/4: Apna mobile number batayein\nExample: 9827151109"
+        return "Step 3/4: Apna mobile number batayein\nExample: 9525413875"
     if step==3:
         phone=re.sub(r"\D","",msg)
         if len(phone)<10: return "Sahi 10-digit mobile number batayein."
@@ -951,7 +984,7 @@ def handle_registration(sender,message):
         save_vendor(sender=sender,name=d["name"],gstin=d["gstin"],phone=d["phone"],ca_phone=f"whatsapp:+91{ca_phone}",ca_id=ca_id)
         del REGISTERING[sender]
         return f"Registration ho gaya!\n\nFirm: {d['name']}\nGSTIN: {d['gstin']}\nCA: +91{ca_phone}\n\nAb bill banane ke liye likhein:\n[Buyer naam] ko [qty] [item] becha [rate] rate date aaj\n\nExample:\nKeshar Packs ko 30 bags becha 1141 rate date aaj"
-    return "Kuch galat ho gaya. Dobara /chat kholein."
+    return "Kuch galat ho gaya. Dobara /chat kholein ya 'register' bhejkar phir se shuru karein."
 
 # ════════════════════════════════════════════
 # PARSER
@@ -1164,6 +1197,15 @@ def send_wa(to,body):
 # ════════════════════════════════════════════
 def process(sender,message):
     message=message.strip()
+    lower_message = message.lower()
+    if lower_message in {"register", "registration", "start registration", "restart registration", "register me"}:
+        return restart_registration(sender)
+    if lower_message in {"cancel", "cancel flow", "stop", "start over"}:
+        return cancel_current_flow(sender)
+    if lower_message in {"help", "menu", "commands"}:
+        return help_message(sender)
+    if lower_message in {"status", "where am i", "current status"}:
+        return status_message(sender)
     vendor=get_vendor(sender)
     if not vendor and sender not in REGISTERING: return handle_registration(sender,message)
     if sender in REGISTERING: return handle_registration(sender,message)
@@ -1294,8 +1336,8 @@ def logout():
 # ── ADMIN ──
 ADMIN_LOGIN_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BillZet Admin Login</title>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet">
-<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'DM Sans',sans-serif;background:#0f2044;min-height:100vh;display:flex;align-items:center;justify-content:center}.card{background:#fff;border-radius:12px;padding:44px 40px;width:100%;max-width:400px;box-shadow:0 20px 60px rgba(0,0,0,.3)}.logo{font-family:'Playfair Display',serif;font-size:32px;color:#0f2044;text-align:center;margin-bottom:6px}.logo span{color:#c9a84c}.sub{font-size:13px;color:#6b7280;text-align:center;margin-bottom:32px}.err{background:#fee2e2;color:#991b1b;padding:10px 14px;border-radius:6px;font-size:13px;margin-bottom:16px}label{font-size:12px;font-weight:500;color:#374151;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:5px}input{width:100%;padding:11px 14px;border:1px solid #e5e0d8;border-radius:6px;font-size:14px;font-family:'DM Sans',sans-serif;background:#f8f5f0;margin-bottom:18px}.btn{width:100%;padding:12px;background:#c9a84c;color:#0f2044;border:none;border-radius:6px;font-size:15px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif}</style></head>
-<body><div class="card"><div class="logo">Bill<span>Zet</span></div><div class="sub">Admin Login</div>{% if err %}<div class="err">{{ err }}</div>{% endif %}<form method="POST"><label>Admin Password</label><input type="password" name="password" required autofocus><button class="btn">Enter Admin Panel</button></form></div></body></html>"""
+<style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'DM Sans',sans-serif;background:#0f2044;min-height:100vh;display:flex;align-items:center;justify-content:center}.card{background:#fff;border-radius:12px;padding:44px 40px;width:100%;max-width:420px;box-shadow:0 20px 60px rgba(0,0,0,.3)}.logo{font-family:'Playfair Display',serif;font-size:32px;color:#0f2044;text-align:center;margin-bottom:6px}.logo span{color:#c9a84c}.sub{font-size:13px;color:#6b7280;text-align:center;margin-bottom:32px}.err{background:#fee2e2;color:#991b1b;padding:10px 14px;border-radius:6px;font-size:13px;margin-bottom:16px}label{font-size:12px;font-weight:500;color:#374151;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:5px}input{width:100%;padding:11px 14px;border:1px solid #e5e0d8;border-radius:6px;font-size:14px;font-family:'DM Sans',sans-serif;background:#f8f5f0;margin-bottom:18px}.btn{width:100%;padding:12px;background:#c9a84c;color:#0f2044;border:none;border-radius:6px;font-size:15px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif}.help{display:block;text-align:center;margin-top:12px;font-size:12px;color:#1d4ed8;text-decoration:none}.info{background:#eff6ff;color:#1d4ed8;padding:10px 14px;border-radius:6px;font-size:12px;margin-top:14px;line-height:1.5}</style></head>
+<body><div class="card"><div class="logo">Bill<span>Zet</span></div><div class="sub">Admin Login</div>{% if err %}<div class="err">{{ err }}</div>{% endif %}<form method="POST"><label>Admin Password</label><input type="password" name="password" required autofocus><button class="btn">Enter Admin Panel</button></form><div class="help">Forgot password?</div><div class="info">Reset the admin password from your deployment environment.<br>Railway: Service -> Variables -> update <b>BILLZET_ADMIN_PASSWORD</b> -> save -> redeploy.<br>Local: set <b>BILLZET_ADMIN_PASSWORD</b> before starting BillZet again.</div></div></body></html>"""
 
 @app.route("/admin",methods=["GET","POST"])
 def admin():
@@ -1309,11 +1351,34 @@ def admin():
         return render_template_string(ADMIN_LOGIN_HTML, err=err)
     cas=get_all_cas(); today=date.today().strftime("%Y-%m-%d")
     bill_counts={ca[0]:get_bill_count_for_ca(ca[0]) for ca in cas}
+    ca_map = {ca[0]: ca for ca in cas}
+    vendors = get_all_vendors()
+    vendor_rows = []
+    for vendor in vendors:
+        total_vendor_bills, linked_vendor_bills = get_bill_counts_for_vendor(vendor[0])
+        linked_ca = ca_map.get(vendor[7]) if vendor[7] else None
+        sender_value = vendor[1] or ""
+        channel = "WhatsApp" if sender_value.startswith("whatsapp:") else "Web/Test"
+        vendor_rows.append({
+            "id": vendor[0],
+            "sender": sender_value,
+            "channel": channel,
+            "name": vendor[2],
+            "gstin": vendor[3],
+            "vendor_phone": vendor[5],
+            "ca_phone": vendor[6],
+            "ca_id": vendor[7],
+            "registered_at": vendor[8],
+            "linked_ca_name": linked_ca[3] if linked_ca else "",
+            "linked_ca_phone": linked_ca[4] if linked_ca else "",
+            "total_bills": total_vendor_bills,
+            "linked_bills": linked_vendor_bills,
+        })
     with db_connect() as c:
         total_bills=c.execute("SELECT COUNT(*) FROM bills").fetchone()[0]
         total_vendors=c.execute("SELECT COUNT(*) FROM vendors").fetchone()[0]
     active_cas=sum(1 for ca in cas if is_ca_active(ca))
-    return render_template_string(ADMIN_HTML,cas=cas,today=today,bill_counts=bill_counts,total_cas=len(cas),total_vendors=total_vendors,total_bills=total_bills,active_cas=active_cas,msg=request.args.get("msg",""),err=request.args.get("err",""))
+    return render_template_string(ADMIN_HTML,cas=cas,today=today,bill_counts=bill_counts,total_cas=len(cas),total_vendors=total_vendors,total_bills=total_bills,active_cas=active_cas,vendor_rows=vendor_rows,msg=request.args.get("msg",""),err=request.args.get("err",""))
 
 ADMIN_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet Admin</title>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
@@ -1351,7 +1416,21 @@ ADMIN_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet Ad
 <div class="stat"><div class="stat-val">{{ total_vendors }}</div><div class="stat-lbl">VENDORS</div></div>
 <div class="stat"><div class="stat-val">{{ total_bills }}</div><div class="stat-lbl">TOTAL BILLS</div></div>
 <div class="stat"><div class="stat-val" style="color:#16a34a">{{ active_cas }}</div><div class="stat-lbl">ACTIVE CAs</div></div>
-</div></div></div></body></html>"""
+</div></div>
+<div class="section"><div class="section-title">Vendor Directory (Debug View)</div>
+<table><thead><tr><th>#</th><th>Vendor</th><th>Channel</th><th>Sender</th><th>Vendor Phone</th><th>CA Phone Saved</th><th>Linked CA</th><th>Bill Counts</th><th>Status</th><th>Delete</th></tr></thead>
+<tbody>{% for v in vendor_rows %}<tr>
+<td>{{ loop.index }}</td>
+<td><b>{{ v.name }}</b><div style="font-size:11px;color:#6b7280;margin-top:3px">{{ v.gstin }}</div></td>
+<td>{{ v.channel }}</td>
+<td><code>{{ v.sender }}</code></td>
+<td>{{ v.vendor_phone or "—" }}</td>
+<td>{{ v.ca_phone or "—" }}</td>
+<td>{% if v.ca_id %}<b>{{ v.linked_ca_name }}</b><div style="font-size:11px;color:#6b7280;margin-top:3px">{{ v.linked_ca_phone }}</div>{% else %}<span class="inactive-badge">Unlinked</span>{% endif %}</td>
+<td>Total: {{ v.total_bills }}<div style="font-size:11px;color:#6b7280;margin-top:3px">Dashboard-linked: {{ v.linked_bills }}</div></td>
+<td>{% if v.ca_id and v.total_bills == v.linked_bills %}<span class="active-badge">Healthy</span>{% elif v.ca_id %}<span class="expired-badge">Partial link</span>{% else %}<span class="inactive-badge">Needs CA link</span>{% endif %}</td>
+<td><form method="POST" action="/admin/delete_vendor" onsubmit="return confirm('Delete vendor {{ v.name }}? This will also remove linked buyers, products, pending items, and bills for that vendor.');"><input type="hidden" name="vendor_id" value="{{ v.id }}"><button type="submit" class="btn btn-red">Delete</button></form></td>
+</tr>{% endfor %}</tbody></table></div></div></body></html>"""
 
 @app.route("/admin/logout")
 def admin_logout():
@@ -1384,6 +1463,24 @@ def admin_set_paid():
     if session.get("admin")!="ok": return redirect("/admin")
     set_paid_until(int(request.form.get("ca_id",0)),request.form.get("paid_until","").strip())
     return redirect("/admin?msg=Expiry+date+updated")
+
+@app.route("/admin/delete_vendor",methods=["POST"])
+def admin_delete_vendor():
+    if session.get("admin")!="ok": return redirect("/admin")
+    vendor_id = int(request.form.get("vendor_id",0) or 0)
+    vendor = get_vendor_by_id(vendor_id)
+    if not vendor:
+        return redirect("/admin?err=Vendor+not+found")
+    with db_connect() as c:
+        c.execute("DELETE FROM bills WHERE vendor_id=?", (vendor_id,))
+        c.execute("DELETE FROM buyers WHERE vendor_id=?", (vendor_id,))
+        c.execute("DELETE FROM vendor_products WHERE vendor_id=?", (vendor_id,))
+        c.execute("DELETE FROM purchases WHERE vendor_id=?", (vendor_id,))
+        c.execute("DELETE FROM pending WHERE sender=?", (vendor[1],))
+        c.execute("DELETE FROM invoice_sequences WHERE vendor_id=?", (vendor_id,))
+        c.execute("DELETE FROM vendors WHERE id=?", (vendor_id,))
+    vendor_name = (vendor[2] or "Vendor").replace(" ", "+")
+    return redirect(f"/admin?msg=Vendor+deleted:+{vendor_name}")
 
 # ── WhatsApp ──
 @app.route("/whatsapp",methods=["POST"])
@@ -1473,7 +1570,7 @@ VENDORS_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet 
 <div class="fg">
 <div class="fgrp"><label>Firm Name *</label><input id="vN" placeholder="e.g. Moolchand Polymers"></div>
 <div class="fgrp"><label>GSTIN</label><input id="vG" placeholder="e.g. 22AENPJ5428A1ZX"><span class="hint">Leave blank if unregistered</span></div>
-<div class="fgrp"><label>Vendor Mobile *</label><input id="vP" placeholder="e.g. 9827151109" maxlength="10"></div>
+<div class="fgrp"><label>Vendor Mobile *</label><input id="vP" placeholder="e.g. 9525413875" maxlength="10"></div>
 <div class="fgrp"><label>Address</label><input id="vA" placeholder="e.g. Bhanpuri, Raipur"></div>
 <div class="fgrp"><label>Email</label><input id="vE" placeholder="e.g. billing@firm.com"></div>
 <div class="fgrp"><label>State</label><input id="vS" placeholder="e.g. Chhattisgarh"></div>
