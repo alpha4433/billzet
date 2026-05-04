@@ -286,7 +286,6 @@ def sales_register_json(ca, bills, month=""):
         "export_type": "sales_register",
         "generated_at": datetime.now().isoformat(),
         "month_filter": month or "all",
-        "ca": {"id": ca[0], "name": ca[3], "username": ca[1]},
         "count": len(records),
         "records": records
     }
@@ -323,7 +322,6 @@ def gstr1_like_json(ca, bills, month=""):
         "export_type": "gstr1_like",
         "generated_at": datetime.now().isoformat(),
         "month_filter": month or "all",
-        "ca": {"id": ca[0], "name": ca[3], "username": ca[1]},
         "doc": {"count": len(invoices)},
         "b2b": [inv for inv in invoices if inv["etin"]],
         "b2cs": [inv for inv in invoices if not inv["etin"]]
@@ -1514,7 +1512,7 @@ DASHBOARD_HTML="""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><me
 <style>:root{--navy:#0f2044;--gold:#c9a84c;--cream:#f8f5f0;--white:#fff;--text:#1a1a2e;--muted:#6b7280;--border:#e5e0d8}*{margin:0;padding:0;box-sizing:border-box}body{font-family:'DM Sans',sans-serif;background:var(--cream);color:var(--text)}header{background:var(--navy);padding:16px 32px;display:flex;align-items:center;justify-content:space-between}.logo{font-family:'Playfair Display',serif;color:#fff;font-size:20px}.logo span{color:var(--gold)}.ca-name{font-size:13px;color:rgba(255,255,255,.6);margin-left:12px}.btn{padding:9px 20px;border-radius:4px;font-size:13px;font-weight:500;cursor:pointer;border:none;font-family:'DM Sans',sans-serif;text-decoration:none;display:inline-block}.btn-gold{background:var(--gold);color:var(--navy)}.btn-ghost{background:transparent;color:rgba(255,255,255,.7);border:1px solid rgba(255,255,255,.25)}.btn-red{background:#dc2626;color:#fff;font-size:12px;padding:7px 14px}.main{padding:28px 32px;max-width:1400px;margin:0 auto}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:24px}.card{background:var(--white);border:1px solid var(--border);border-radius:8px;padding:20px 24px}.clabel{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:8px}.cvalue{font-size:26px;font-weight:500;color:var(--navy)}.csub{font-size:12px;color:var(--muted);margin-top:4px}.filters{background:var(--white);border:1px solid var(--border);border-radius:8px;padding:14px 20px;margin-bottom:18px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}.filters input,.filters select{padding:8px 12px;border:1px solid var(--border);border-radius:4px;font-size:13px;font-family:'DM Sans',sans-serif;background:var(--cream)}table{width:100%;border-collapse:collapse;background:var(--white);border-radius:8px;overflow:hidden;border:1px solid var(--border)}thead{background:var(--navy)}th{padding:11px 14px;text-align:left;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.8)}tbody tr{border-bottom:1px solid var(--border)}tbody tr:hover{background:#faf8f4}td{padding:11px 14px;font-size:13px}.inv{font-size:11px;color:var(--gold);font-weight:600}.gstin{font-size:11px;color:var(--muted);font-family:monospace}.amt{font-weight:500;color:var(--navy)}tfoot td{font-weight:700;border-top:2px solid var(--navy);background:#f0f4f0;padding:11px 14px}.hsn{background:#f0f4f0;border-radius:3px;padding:2px 6px;font-size:11px;font-family:monospace}.vtag{background:#e8f0fe;color:#1a3a7c;border-radius:3px;padding:2px 7px;font-size:11px;font-weight:500}</style></head>
 <body><header>
 <div style="display:flex;align-items:center"><div class="logo">Bill<span>Zet</span></div><span class="ca-name">{{ ca_name }}</span></div>
-<div style="display:flex;gap:10px"><a href="/vendors" class="btn btn-ghost">Vendors ({{ total_vendors }})</a><a href="/products" class="btn btn-ghost">Products</a><a href="/purchases" class="btn btn-ghost">Purchases</a><a href="/export?month={{ cur_month }}" class="btn btn-ghost">This Month XLSX</a><a href="/export?format=json" class="btn btn-ghost">Sales JSON</a><a href="/export?format=gstr1" class="btn btn-ghost">GSTR-1 JSON</a><a href="/export?format=compugst" class="btn btn-ghost">CompuGST XLSX</a><a href="/export" class="btn btn-gold">Export Excel</a><a href="/logout" class="btn btn-red">Logout</a></div>
+<div style="display:flex;gap:10px"><a href="/vendors" class="btn btn-ghost">Vendors ({{ total_vendors }})</a><a href="/products" class="btn btn-ghost">Products</a><a href="/purchases" class="btn btn-ghost">Purchases</a><button class="btn btn-ghost" type="button" onclick="exportBills('xlsx')">Filtered XLSX</button><button class="btn btn-ghost" type="button" onclick="exportBills('json')">Sales JSON</button><button class="btn btn-ghost" type="button" onclick="exportBills('gstr1')">GSTR-1 JSON</button><button class="btn btn-ghost" type="button" onclick="exportBills('compugst')">CompuGST XLSX</button><a href="/export" class="btn btn-gold">All Bills XLSX</a><a href="/logout" class="btn btn-red">Logout</a></div>
 </header>
 <div class="main">
 <div class="stats">
@@ -1548,17 +1546,18 @@ DASHBOARD_HTML="""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><me
 <script>
 function ft(){const n=document.getElementById('fn').value.toLowerCase(),v=document.getElementById('fv').value.toLowerCase(),m=document.getElementById('fm').value.toLowerCase();document.querySelectorAll('#tb tr').forEach(r=>{const nm=r.cells[3]?.textContent.toLowerCase()||'',vn=r.cells[2]?.textContent.toLowerCase()||'',dt=r.cells[1]?.textContent.toLowerCase()||'';r.style.display=(!n||nm.includes(n))&&(!v||vn.includes(v))&&(!m||dt.includes(m))?'':'none';});}
 function cl(){document.getElementById('fn').value='';document.getElementById('fv').value='';document.getElementById('fm').value='';ft();}
+function exportBills(format){const month=document.getElementById('fm').value;const q=new URLSearchParams();if(month)q.set('month',month);if(format&&format!=='xlsx')q.set('format',format);window.location.href='/export'+(q.toString()?'?'+q.toString():'');}
 </script></body></html>"""
 
 @app.route("/")
 @ca_required
 def dashboard(ca):
-    bills=get_bills_for_ca(ca[0]); vendors=get_vendors_for_ca(ca[0])
+    bills=get_bills_for_ca(ca[0]); vendors=get_manageable_vendors_for_ca(ca)
     records=[bill_row_to_record(b) for b in bills]
     total_amt=sum(r["amount"] for r in records); total_cgst=sum(r["cgst"] for r in records)
     total_sgst=sum(r["sgst"] for r in records); total_igst=sum(r["igst"] for r in records); total_inv=sum(r["invoice_value"] for r in records)
     months=sorted(set(b[2][3:] for b in bills if b[2] and len(b[2])>=5),reverse=True)
-    return render_template_string(DASHBOARD_HTML,bills=bills,total_bills=len(bills),total_vendors=len(vendors),ca_name=ca[3],total_amt=total_amt,total_cgst=total_cgst,total_sgst=total_sgst,total_gst=total_cgst+total_sgst+total_igst,total_inv=total_inv,months=months,cur_month=datetime.now().strftime("%m.%y"))
+    return render_template_string(DASHBOARD_HTML,bills=bills,total_bills=len(bills),total_vendors=len(vendors),ca_name=ca[3],total_amt=total_amt,total_cgst=total_cgst,total_sgst=total_sgst,total_gst=total_cgst+total_sgst+total_igst,total_inv=total_inv,months=months)
 
 # ── Vendors page ──
 VENDORS_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet Vendors</title>
@@ -1713,7 +1712,7 @@ async function delP(id){
 @app.route("/products")
 @ca_required
 def products_page(ca):
-    vendors=get_vendors_for_ca(ca[0])
+    vendors=get_manageable_vendors_for_ca(ca)
     products=[]
     for v in vendors:
         products.extend(get_products_for_vendor(v[0]))
@@ -1889,7 +1888,7 @@ def api_add_product(ca):
     hsn_code=data.get("hsn_code","").strip()
     if not name:
         return jsonify({"success":False,"error":"Product name required."})
-    vendor_ids={v[0] for v in get_vendors_for_ca(ca[0])}
+    vendor_ids={v[0] for v in get_manageable_vendors_for_ca(ca)}
     if vendor_id not in vendor_ids:
         return jsonify({"success":False,"error":"Vendor not found."})
     hsn=get_hsn(hsn_code)
@@ -1908,11 +1907,15 @@ def api_delete_product(ca):
     pid=data.get("id")
     if not pid:
         return jsonify({"success":False})
+    vendor_ids=[v[0] for v in get_manageable_vendors_for_ca(ca)]
+    if not vendor_ids:
+        return jsonify({"success":False,"error":"No vendors available."})
+    placeholders=",".join("?" for _ in vendor_ids)
     try:
         with db_connect() as c:
-            c.execute("""UPDATE vendor_products
+            c.execute(f"""UPDATE vendor_products
                          SET is_active=0
-                         WHERE id=? AND vendor_id IN (SELECT id FROM vendors WHERE ca_id=?)""",(pid,ca[0]))
+                         WHERE id=? AND vendor_id IN ({placeholders})""",(pid,*vendor_ids))
         return jsonify({"success":True})
     except Exception as e:
         return jsonify({"success":False,"error":str(e)})
