@@ -137,6 +137,8 @@ def init_db():
     ensure_column(conn, "bills", "igst", "igst REAL DEFAULT 0")
     ensure_column(conn, "bills", "subtotal", "subtotal REAL DEFAULT 0")
     ensure_column(conn, "bills", "amount_words", "amount_words TEXT DEFAULT ''")
+    ensure_column(conn, "bills", "items_json", "items_json TEXT DEFAULT ''")
+    ensure_column(conn, "bills", "item_count", "item_count INTEGER DEFAULT 1")
     ensure_column(conn, "bills", "reverse_charge", "reverse_charge TEXT DEFAULT 'No'")
     ensure_column(conn, "bills", "financial_year", "financial_year TEXT DEFAULT ''")
     ensure_column(conn, "bills", "pdf_token_created_at", "pdf_token_created_at TEXT DEFAULT ''")
@@ -981,7 +983,7 @@ def handle_registration(sender,message):
         ca=get_ca_by_phone(ca_phone); ca_id=ca[0] if ca else None
         save_vendor(sender=sender,name=d["name"],gstin=d["gstin"],phone=d["phone"],ca_phone=f"whatsapp:+91{ca_phone}",ca_id=ca_id)
         del REGISTERING[sender]
-        return f"Registration ho gaya!\n\nFirm: {d['name']}\nGSTIN: {d['gstin']}\nCA: +91{ca_phone}\n\nAb bill banane ke liye likhein:\n[Buyer naam] ko [qty] [item] becha [rate] rate date aaj\n\nExample:\nKeshar Packs ko 30 bags becha 1141 rate date aaj"
+        return f"Registration ho gaya!\n\nFirm: {d['name']}\nGSTIN: {d['gstin']}\nCA: +91{ca_phone}\n\nAb bill banane ke liye preferred format use karein:\n\n{MULTI_ITEM_EXAMPLE}\n\nTemplate dekhne ke liye 'template' bhejein. Agar chat atak jaye to 'register' bhejein."
     return "Kuch galat ho gaya. Dobara /chat kholein ya 'register' bhejkar phir se shuru karein."
 
 # ════════════════════════════════════════════
@@ -1156,7 +1158,7 @@ def make_pdf(bill,vendor):
         rows.append(["1",bill["item"],bill["hsn_code"],str(bill["qty"]),bill.get("unit","NOS"),f"{bill['rate']:,.2f}",f"{bill.get('taxable_value', bill['amount']):,.2f}",f"{bill['cgst']:,.2f}",f"{bill['sgst']:,.2f}",f"{bill['invoice_value']:,.2f}"])
         item_widths=[10*mm,40*mm,20*mm,12*mm,14*mm,18*mm,22*mm,16*mm,16*mm,20*mm]
     items=Table(rows,colWidths=item_widths,repeatRows=1)
-    items.setStyle(TableStyle([("BOX",(0,0),(-1,-1),0.6,colors.black),("INNERGRID",(0,0),(-1,-1),0.35,colors.black),("BACKGROUND",(0,0),(-1,0),nav),("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),8.5),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("ALIGN",(0,0),(0,-1),"CENTER"),("ALIGN",(2,1),(-1,-1),"RIGHT"),("TOPPADDING",(0,0),(-1,-1),5),("BOTTOMPADDING",(0,0),(-1,-1),5),("LEFTPADDING",(0,0),(-1,-1),4)]))
+    items.setStyle(TableStyle([("BOX",(0,0),(-1,-1),0.6,colors.black),("INNERGRID",(0,0),(-1,-1),0.35,colors.black),("BACKGROUND",(0,0),(-1,0),nav),("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),8),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("ALIGN",(0,0),(0,-1),"CENTER"),("ALIGN",(2,1),(-1,-1),"RIGHT"),("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),("LEFTPADDING",(0,0),(-1,-1),4),("RIGHTPADDING",(0,0),(-1,-1),4)]))
     story+=[items,Spacer(1,3*mm)]
     total_rows=[[Paragraph("Subtotal:",rs),Paragraph(f"Rs {bill.get('subtotal', bill['amount']):,.2f}",rs)]]
     if bill.get("discount",0):
@@ -1202,6 +1204,8 @@ def process(sender,message):
         return cancel_current_flow(sender)
     if lower_message in {"help", "menu", "commands"}:
         return help_message(sender)
+    if lower_message in {"template", "format", "example", "bill format"}:
+        return template_message()
     if lower_message in {"status", "where am i", "current status"}:
         return status_message(sender)
     vendor=get_vendor(sender)
@@ -1213,8 +1217,10 @@ def process(sender,message):
         if pending_result is not None:
             return pending_result
     parsed=parse_message(message, vendor=vendor)
+    if parsed and parsed.get("_error"):
+        return parsed["_error"]
     if not parsed:
-        return "Samajh nahi aaya. Example:\nKeshar Packs ko 30 bags becha 1141 rate date aaj\n\nYa:\nRose Dairy ko 50 kg milk diya 45 rate date 13.03.26"
+        return "Samajh nahi aaya. Preferred format:\n\n" + MULTI_ITEM_EXAMPLE + "\n\nYa single item ke liye:\nBuyer: Keshar Packs\\nDate: aaj\\n\\nBags | 30 nos | 1141\\n\\nCommands: register | status | cancel | help | template"
     vendor_id=vendor[0] if vendor else None
     buyer=get_buyer(parsed["buyer_name"],vendor_id=vendor_id)
     if buyer:
@@ -1269,6 +1275,737 @@ def _build_bill(parsed,gstin,sender,vendor):
 # ════════════════════════════════════════════
 # FLASK
 # ════════════════════════════════════════════
+
+# --- MULTI ITEM OVERRIDES START ---
+BILL_COLUMN_INDEX = None
+
+
+def refresh_bill_column_index():
+    global BILL_COLUMN_INDEX
+    conn = sqlite3.connect(DB_FILE)
+    try:
+        cols = table_columns(conn, "bills")
+        BILL_COLUMN_INDEX = {name: idx for idx, name in enumerate(cols)}
+    finally:
+        conn.close()
+
+
+def bill_cell(row, name, default=None):
+    global BILL_COLUMN_INDEX
+    if BILL_COLUMN_INDEX is None:
+        refresh_bill_column_index()
+    idx = BILL_COLUMN_INDEX.get(name)
+    if idx is None or idx >= len(row):
+        return default
+    value = row[idx]
+    return default if value is None else value
+
+
+def parse_flexible_date(text):
+    raw = (text or "").strip()
+    if not raw:
+        return datetime.now().strftime("%d.%m.%y")
+    if raw.lower() in {"aaj", "today"}:
+        return datetime.now().strftime("%d.%m.%y")
+    for fmt in ("%d.%m.%y", "%d.%m.%Y", "%d-%m-%Y", "%Y-%m-%d", "%d/%m/%Y", "%d/%m/%y"):
+        try:
+            return datetime.strptime(raw, fmt).strftime("%d.%m.%y")
+        except ValueError:
+            pass
+    match = re.search(r"\d{1,2}[.\-/]\d{1,2}[.\-/]\d{2,4}", raw)
+    if match:
+        cleaned = match.group(0).replace("-", ".").replace("/", ".")
+        d, m, y = cleaned.split(".")
+        return f"{d.zfill(2)}.{m.zfill(2)}.{y[-2:]}"
+    return datetime.now().strftime("%d.%m.%y")
+
+
+MULTI_ITEM_EXAMPLE = (
+    "Buyer: Vijay Traders\n"
+    "Date: aaj\n\n"
+    "Laptop, 2 pcs, 45000\n"
+    "Mobile, 5 pcs, 18000\n"
+    "Bags, 4 pcs, 1200"
+)
+
+
+def template_message():
+    return (
+        "Bill bhejne ka easiest format:\n\n"
+        f"{MULTI_ITEM_EXAMPLE}\n\n"
+        "Numbering optional hai. Ye bhi chalega:\n"
+        "Laptop / 2 pcs / 45000 bhi chalega\n"
+        "Mobile | 5 pcs | 18000 bhi chalega\n\n"
+        "Single item ke liye bhi same format use karein:\n"
+        "Buyer: Keshar Packs\nDate: aaj\n\nBags | 30 nos | 1141"
+    )
+
+
+def help_message(sender):
+    vendor = get_vendor(sender)
+    status = f"Registered vendor: {vendor[2]}" if vendor else "Abhi registration complete nahi hai."
+    return (
+        "BillZet Help\n\n"
+        "Commands:\n"
+        "register - registration restart\n"
+        "status - current step dekhein\n"
+        "cancel - current flow clear karein\n"
+        "template - bill format dekhein\n"
+        "help - ye message dubara dekhein\n\n"
+        f"{status}\n\n"
+        f"Recommended format:\n\n{MULTI_ITEM_EXAMPLE}"
+    )
+
+
+def status_message(sender):
+    if sender in REGISTERING:
+        step = REGISTERING[sender].get("step", 1)
+        mapping = {1: "firm name", 2: "GSTIN", 3: "vendor mobile", 4: "CA mobile"}
+        return f"Registration in progress. BillZet abhi {mapping.get(step, 'details')} ka wait kar raha hai. Agar phir se shuru karna ho to 'register' bhejein."
+    pending = get_pending(sender)
+    if pending:
+        try:
+            payload = json.loads(pending[3])
+        except Exception:
+            payload = {}
+        if payload.get("mode") == "buyer_onboarding":
+            field = payload.get("current_field", "gstin")
+            buyer = (payload.get("buyer_data") or {}).get("name", "buyer")
+            return f"Buyer onboarding pending hai. {buyer} ke liye {field.replace('_', ' ')} chahiye."
+    vendor = get_vendor(sender)
+    if vendor:
+        return f"Aap registered hain as {vendor[2]}. Naya bill bhejne ke liye 'template' dekh sakte hain."
+    return "Abhi registration start nahi hua. 'register' bhejein."
+
+
+def cancel_current_flow(sender):
+    REGISTERING.pop(sender, None)
+    delete_pending_for_sender(sender)
+    return "Current flow cancel ho gaya. Dobara shuru karne ke liye 'register' ya 'template' bhejein."
+
+
+def parse_line_item(raw_line, vendor=None):
+    line = re.sub(r"^\s*\d+\s*[\.)-]?\s*", "", (raw_line or "").strip())
+    if not line:
+        return None
+    parts = None
+    if "," in line:
+        parts = [p.strip() for p in line.split(",", 2) if p.strip()]
+    elif "/" in line:
+        parts = [p.strip() for p in line.split("/", 2) if p.strip()]
+    elif "|" in line:
+        parts = [p.strip() for p in line.split("|", 2) if p.strip()]
+    if not parts or len(parts) < 3:
+        return None
+    item_name = parts[0].strip().title()
+    qty_unit = parts[1].strip()
+    rate_text = parts[2].strip()
+    qty_match = re.match(r"^(\d+(?:\.\d+)?)\s*(.*)$", qty_unit)
+    if not qty_match:
+        return None
+    qty = float(qty_match.group(1))
+    unit = (qty_match.group(2) or "NOS").strip().upper() or "NOS"
+    rate_match = re.search(r"\d+(?:\.\d+)?", rate_text)
+    if not rate_match:
+        return None
+    rate = float(rate_match.group(0))
+    product = find_product_for_vendor(vendor[0], item_name) if vendor else None
+    resolved_name = product[2] if product else item_name
+    resolved_unit = unit or (product[4] if product and product[4] else "NOS")
+    hsn_code = product[5] if product else "99999999"
+    return {
+        "item": resolved_name,
+        "hsn_code": hsn_code,
+        "qty": qty,
+        "unit": resolved_unit,
+        "rate": rate,
+        "discount": 0.0,
+    }
+
+
+def parse_structured_message(message, vendor=None):
+    buyer_match = re.search(r"(?:^|\n)\s*Buyer(?:\s+Name)?\s*[:=]\s*([^\n|]+)", message, re.IGNORECASE)
+    if not buyer_match:
+        return None
+    buyer_name = buyer_match.group(1).strip().title()
+    date_match = re.search(r"(?:^|\n)\s*Date\s*[:=]\s*([^\n|]+)", message, re.IGNORECASE)
+    date_str = parse_flexible_date(date_match.group(1).strip()) if date_match else datetime.now().strftime("%d.%m.%y")
+    item_lines = []
+    bad_lines = []
+    for raw_line in message.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if re.match(r"^(buyer(?:\s+name)?|date)\s*[:=]", line, re.IGNORECASE):
+            continue
+        if re.match(r"^product\s*[,/|]\s*qty\s+unit\s*[,/|]\s*rate$", line, re.IGNORECASE):
+            continue
+        parsed_line = parse_line_item(line, vendor=vendor)
+        if parsed_line:
+            item_lines.append(parsed_line)
+        else:
+            bad_lines.append(line)
+    if bad_lines:
+        return {
+            "_error": "Ye line samajh nahi aayi:\n- " + "\n- ".join(bad_lines[:3]) + "\n\nPlease resend like:\nProduct, Qty Unit, Rate\nLaptop, 2 pcs, 45000"
+        }
+    if not item_lines:
+        return None
+    first = item_lines[0]
+    return {
+        "buyer_name": buyer_name,
+        "date": date_str,
+        "item": first["item"],
+        "hsn_code": first["hsn_code"],
+        "qty": first["qty"],
+        "rate": first["rate"],
+        "unit": first["unit"],
+        "items": item_lines,
+    }
+
+
+def parse_message(message, vendor=None):
+    structured = parse_structured_message(message, vendor=vendor)
+    if structured:
+        return structured
+    today = datetime.now().strftime("%d.%m.%y")
+    msg = message.strip().lower()
+    numbers = re.findall(r"\d+(?:\.\d+)?", msg)
+    if len(numbers) < 2:
+        return None
+    date_match = re.search(r"\d{1,2}[.\-/]\d{1,2}[.\-/]\d{2,4}", message)
+    if date_match:
+        raw = date_match.group(0).replace("-", ".").replace("/", ".")
+        parts = raw.split(".")
+        date_str = f"{parts[0].zfill(2)}.{parts[1].zfill(2)}.{parts[2][-2:]}"
+    elif "aaj" in msg or "today" in msg:
+        date_str = today
+    else:
+        date_str = today
+    buyer_match = re.search(r"^(.+?)\s+ko\b", msg, re.IGNORECASE)
+    if not buyer_match:
+        return None
+    buyer_name = buyer_match.group(1).strip().title()
+    date_digits = re.findall(r"\d+", date_match.group(0)) if date_match else []
+    clean_numbers = [n for n in numbers if n not in date_digits]
+    if len(clean_numbers) < 2:
+        return None
+    qty = float(clean_numbers[0])
+    rate = float(clean_numbers[1])
+    item_match = re.search(r"\d+\s+([a-zA-Z]+(?:\s+[a-zA-Z]+)?)\s+(?:becha|diya|sell|sold|bech)", msg, re.IGNORECASE)
+    item = item_match.group(1).strip().title() if item_match else "Goods"
+    if item.lower() in ["ko", "rate", "ka", "ki", "ke"]:
+        item = "Goods"
+    product = find_product_for_vendor(vendor[0], item) if vendor else None
+    hsn_code = product[5] if product else "99999999"
+    unit = product[4] if product and product[4] else "NOS"
+    item_name = product[2] if product else item
+    return {
+        "buyer_name": buyer_name,
+        "item": item_name,
+        "hsn_code": hsn_code,
+        "qty": qty,
+        "rate": rate,
+        "date": date_str,
+        "unit": unit,
+        "items": [{"item": item_name, "hsn_code": hsn_code, "qty": qty, "unit": unit, "rate": rate, "discount": 0.0}],
+    }
+
+
+def calculate(parsed, buyer_gstin, invoice_no, vendor=None, buyer=None):
+    seller_gstin = vendor[3] if vendor else ""
+    seller_state_code = gst_state_code(seller_gstin, vendor[11] if vendor and len(vendor) > 11 else "")
+    seller_state = gst_state_name(seller_state_code, vendor[10] if vendor and len(vendor) > 10 else "")
+    buyer_state_code = gst_state_code(buyer_gstin, buyer[8] if buyer and len(buyer) > 8 else "")
+    buyer_state = gst_state_name(buyer_state_code, buyer[7] if buyer and len(buyer) > 7 else "")
+    if not buyer_state_code and seller_state_code:
+        buyer_state_code = seller_state_code
+        buyer_state = buyer_state or seller_state
+    same_state = bool(seller_state_code) and seller_state_code == buyer_state_code
+    is_interstate = bool(seller_state_code and buyer_state_code and seller_state_code != buyer_state_code)
+
+    line_items = []
+    subtotal = discount_total = taxable_value_total = cgst_total = sgst_total = igst_total = 0.0
+    for idx, item in enumerate(parsed.get("items") or [], 1):
+        hsn_row = get_hsn(item.get("hsn_code", "99999999"))
+        base_cgst_rate = float(hsn_row[2] or 0)
+        base_sgst_rate = float(hsn_row[3] or 0)
+        total_gst_rate = round(base_cgst_rate + base_sgst_rate, 2)
+        qty = float(item.get("qty", 0) or 0)
+        rate = float(item.get("rate", 0) or 0)
+        discount = round(float(item.get("discount", 0) or 0), 2)
+        line_subtotal = round(qty * rate, 2)
+        taxable_value = max(round(line_subtotal - discount, 2), 0.0)
+        cgst_rate = base_cgst_rate if same_state else 0.0
+        sgst_rate = base_sgst_rate if same_state else 0.0
+        igst_rate = total_gst_rate if is_interstate else 0.0
+        cgst = round(taxable_value * cgst_rate / 100, 2)
+        sgst = round(taxable_value * sgst_rate / 100, 2)
+        igst = round(taxable_value * igst_rate / 100, 2)
+        line_total = round(taxable_value + cgst + sgst + igst, 2)
+        line_items.append({
+            "line_no": idx,
+            "item": item.get("item", "Goods"),
+            "hsn_code": item.get("hsn_code", "99999999"),
+            "qty": qty,
+            "unit": (item.get("unit") or "NOS").strip().upper(),
+            "rate": rate,
+            "discount": discount,
+            "subtotal": line_subtotal,
+            "taxable_value": taxable_value,
+            "cgst_rate": cgst_rate,
+            "sgst_rate": sgst_rate,
+            "igst_rate": igst_rate,
+            "cgst": cgst,
+            "sgst": sgst,
+            "igst": igst,
+            "line_total": line_total,
+        })
+        subtotal += line_subtotal
+        discount_total += discount
+        taxable_value_total += taxable_value
+        cgst_total += cgst
+        sgst_total += sgst
+        igst_total += igst
+
+    invoice_value = round(taxable_value_total + cgst_total + sgst_total + igst_total, 2)
+    item_names = [line["item"] for line in line_items]
+    unique_hsn = sorted({line["hsn_code"] for line in line_items if line.get("hsn_code")})
+    summary_name = item_names[0] if len(item_names) == 1 else f"{len(item_names)} items: " + ", ".join(item_names[:3]) + (" ..." if len(item_names) > 3 else "")
+    return {
+        "invoice_no": invoice_no,
+        "date": parsed["date"],
+        "buyer_name": parsed["buyer_name"],
+        "buyer_gstin": buyer_gstin,
+        "item": summary_name,
+        "hsn_code": unique_hsn[0] if len(unique_hsn) == 1 else "MULTI",
+        "qty": float(len(line_items)) if len(line_items) > 1 else (line_items[0]["qty"] if line_items else 0.0),
+        "rate": round(subtotal / len(line_items), 2) if len(line_items) > 1 and line_items else (line_items[0]["rate"] if line_items else 0.0),
+        "amount": round(taxable_value_total, 2),
+        "subtotal": round(subtotal, 2),
+        "discount": round(discount_total, 2),
+        "taxable_value": round(taxable_value_total, 2),
+        "cgst_rate": line_items[0]["cgst_rate"] if line_items else 0.0,
+        "sgst_rate": line_items[0]["sgst_rate"] if line_items else 0.0,
+        "igst_rate": line_items[0]["igst_rate"] if line_items else 0.0,
+        "cgst": round(cgst_total, 2),
+        "sgst": round(sgst_total, 2),
+        "igst": round(igst_total, 2),
+        "seller_state": seller_state,
+        "seller_state_code": seller_state_code,
+        "buyer_state": buyer_state,
+        "buyer_state_code": buyer_state_code,
+        "place_of_supply": buyer_state or seller_state,
+        "place_of_supply_code": buyer_state_code or seller_state_code,
+        "invoice_value": invoice_value,
+        "amount_words": amount_in_words(invoice_value),
+        "reverse_charge": "No",
+        "unit": "LINES" if len(line_items) > 1 else (line_items[0]["unit"] if line_items else "NOS"),
+        "items": line_items,
+        "item_count": len(line_items),
+    }
+
+
+def save_bill(data, pdf_path, pdf_token, ca_id):
+    items_json = json.dumps(data.get("items", []), ensure_ascii=False)
+    item_count = int(data.get("item_count") or len(data.get("items", [])) or 1)
+    with db_connect() as c:
+        c.execute(
+            """INSERT INTO bills(invoice_no,date,vendor_name,buyer_name,buyer_gstin,item,hsn_code,qty,rate,amount,cgst_rate,sgst_rate,cgst,sgst,invoice_value,pdf_path,pdf_token,ca_id,vendor_id,buyer_id,billing_address,shipping_address,buyer_phone,seller_state,seller_state_code,buyer_state,buyer_state_code,place_of_supply,place_of_supply_code,unit,discount,taxable_value,igst_rate,igst,subtotal,amount_words,reverse_charge,financial_year,pdf_token_created_at,items_json,item_count)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                data["invoice_no"], data["date"], data["vendor_name"], data["buyer_name"], data["buyer_gstin"], data["item"], data["hsn_code"],
+                data["qty"], data["rate"], data["amount"], data["cgst_rate"], data["sgst_rate"], data["cgst"], data["sgst"], data["invoice_value"],
+                pdf_path, pdf_token, ca_id, data.get("vendor_id"), data.get("buyer_id"), data.get("billing_address", ""), data.get("shipping_address", ""),
+                data.get("buyer_phone", ""), data.get("seller_state", ""), data.get("seller_state_code", ""), data.get("buyer_state", ""),
+                data.get("buyer_state_code", ""), data.get("place_of_supply", ""), data.get("place_of_supply_code", ""), data.get("unit", "NOS"),
+                data.get("discount", 0.0), data.get("taxable_value", data.get("amount", 0.0)), data.get("igst_rate", 0.0), data.get("igst", 0.0),
+                data.get("subtotal", data.get("amount", 0.0)), data.get("amount_words", ""), data.get("reverse_charge", "No"),
+                data.get("financial_year", financial_year_for(data.get("date"))), datetime.now().isoformat(), items_json, item_count,
+            ),
+        )
+
+
+def bill_row_to_record(b):
+    items_raw = bill_cell(b, "items_json", "") or ""
+    try:
+        items = json.loads(items_raw) if items_raw else []
+    except Exception:
+        items = []
+    base = {
+        "invoice_no": bill_cell(b, "invoice_no", ""),
+        "date": bill_cell(b, "date", ""),
+        "vendor_name": bill_cell(b, "vendor_name", ""),
+        "buyer_name": bill_cell(b, "buyer_name", ""),
+        "buyer_gstin": bill_cell(b, "buyer_gstin", ""),
+        "item": bill_cell(b, "item", ""),
+        "hsn_code": bill_cell(b, "hsn_code", ""),
+        "qty": float(bill_cell(b, "qty", 0) or 0),
+        "rate": float(bill_cell(b, "rate", 0) or 0),
+        "amount": float(bill_cell(b, "amount", 0) or 0),
+        "cgst_rate": float(bill_cell(b, "cgst_rate", 0) or 0),
+        "sgst_rate": float(bill_cell(b, "sgst_rate", 0) or 0),
+        "cgst": float(bill_cell(b, "cgst", 0) or 0),
+        "sgst": float(bill_cell(b, "sgst", 0) or 0),
+        "invoice_value": float(bill_cell(b, "invoice_value", 0) or 0),
+        "ca_id": bill_cell(b, "ca_id"),
+        "created_at": bill_cell(b, "created_at", ""),
+        "vendor_id": bill_cell(b, "vendor_id"),
+        "buyer_id": bill_cell(b, "buyer_id"),
+        "billing_address": bill_cell(b, "billing_address", ""),
+        "shipping_address": bill_cell(b, "shipping_address", ""),
+        "buyer_phone": bill_cell(b, "buyer_phone", ""),
+        "seller_state": bill_cell(b, "seller_state", ""),
+        "seller_state_code": bill_cell(b, "seller_state_code", ""),
+        "buyer_state": bill_cell(b, "buyer_state", ""),
+        "buyer_state_code": bill_cell(b, "buyer_state_code", ""),
+        "place_of_supply": bill_cell(b, "place_of_supply", "") or bill_cell(b, "buyer_state", "") or bill_cell(b, "seller_state", ""),
+        "place_of_supply_code": bill_cell(b, "place_of_supply_code", "") or bill_cell(b, "buyer_state_code", "") or bill_cell(b, "seller_state_code", ""),
+        "unit": bill_cell(b, "unit", "NOS"),
+        "discount": float(bill_cell(b, "discount", 0) or 0),
+        "taxable_value": float(bill_cell(b, "taxable_value", 0) or 0),
+        "igst_rate": float(bill_cell(b, "igst_rate", 0) or 0),
+        "igst": float(bill_cell(b, "igst", 0) or 0),
+        "subtotal": float(bill_cell(b, "subtotal", 0) or 0),
+        "amount_words": bill_cell(b, "amount_words", ""),
+        "reverse_charge": bill_cell(b, "reverse_charge", "No"),
+        "financial_year": bill_cell(b, "financial_year", ""),
+        "item_count": int(bill_cell(b, "item_count", 1) or 1),
+    }
+    if not items:
+        items = [{
+            "line_no": 1,
+            "item": base["item"],
+            "hsn_code": base["hsn_code"],
+            "qty": base["qty"],
+            "unit": base["unit"],
+            "rate": base["rate"],
+            "discount": base["discount"],
+            "subtotal": base["subtotal"] or base["amount"],
+            "taxable_value": base["taxable_value"] or base["amount"],
+            "cgst_rate": base["cgst_rate"],
+            "sgst_rate": base["sgst_rate"],
+            "igst_rate": base["igst_rate"],
+            "cgst": base["cgst"],
+            "sgst": base["sgst"],
+            "igst": base["igst"],
+            "line_total": base["invoice_value"],
+        }]
+    base["items"] = items
+    if not base["taxable_value"] and base["amount"]:
+        base["taxable_value"] = base["amount"]
+    return base
+
+
+def make_pdf(bill, vendor):
+    if not PDF_OK:
+        return ""
+    v_name = vendor[2] if vendor else "Unknown Vendor"
+    v_gstin = vendor[3] if vendor else "UNREGISTERED"
+    v_address = vendor[4] if vendor else "Raipur (C.G.)"
+    v_phone = vendor[5] if vendor else ""
+    v_email = vendor[9] if vendor and len(vendor) > 9 else ""
+    v_state = vendor[10] if vendor and len(vendor) > 10 else ""
+    v_bank_name = vendor[12] if vendor and len(vendor) > 12 else ""
+    v_bank_account = vendor[13] if vendor and len(vendor) > 13 else ""
+    v_bank_ifsc = vendor[14] if vendor and len(vendor) > 14 else ""
+    v_terms = vendor[15] if vendor and len(vendor) > 15 else ""
+    line_items = bill.get("items") or []
+    buyer_address = bill.get("billing_address", "")
+    ship_address = bill.get("shipping_address", "") or buyer_address
+    buyer_phone = bill.get("buyer_phone", "")
+    buyer_state = bill.get("buyer_state", "")
+    place_of_supply = bill.get("place_of_supply", "")
+    amount_words_text = bill.get("amount_words") or amount_in_words(bill["invoice_value"])
+    is_igst = bool(bill.get("igst", 0))
+    os.makedirs("bills", exist_ok=True)
+    path = f"bills/{bill['invoice_no']}.pdf"
+    doc = SimpleDocTemplate(path, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=10*mm, bottomMargin=10*mm)
+    story = []
+    def s(name, **kw):
+        return ParagraphStyle(name, **kw)
+    nav = colors.HexColor("#0f2044")
+    light = colors.HexColor("#f5f1e8")
+    ls = s("ls2", fontSize=9, fontName="Helvetica", leading=11)
+    rs = s("rs2", fontSize=9, fontName="Helvetica", alignment=TA_RIGHT, leading=11)
+    header = Table([
+        [Paragraph(f"<b>{escape(v_name)}</b>", s("hn2", fontSize=17, fontName="Helvetica-Bold", alignment=TA_CENTER, textColor=nav, leading=20))],
+        [Paragraph(escape(v_address or "-"), s("ha2", fontSize=9, fontName="Helvetica", alignment=TA_CENTER, leading=11))],
+        [Paragraph(f"Phone: {escape(v_phone or '-')}  |  Email: {escape(v_email or '-')}", s("hb2", fontSize=9, fontName="Helvetica", alignment=TA_CENTER, leading=11))],
+        [Paragraph(f"GSTIN: {escape(v_gstin or '-')}  |  State: {escape(v_state or '-')}", s("hc2", fontSize=9, fontName="Helvetica", alignment=TA_CENTER, leading=11))],
+    ], colWidths=[180*mm])
+    header.setStyle(TableStyle([("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),0),("BOTTOMPADDING",(0,0),(-1,-1),0)]))
+    story += [header, Spacer(1,2*mm), Paragraph("<b>TAX INVOICE</b>", s("ti2", fontSize=12, fontName="Helvetica-Bold", alignment=TA_CENTER, textColor=nav)), Spacer(1,3*mm)]
+    meta = Table([
+        [Paragraph("<b>Invoice No.</b>", ls), Paragraph(bill["invoice_no"], ls), Paragraph("<b>Date</b>", ls), Paragraph(bill["date"], ls)],
+        [Paragraph("<b>Buyer GSTIN</b>", ls), Paragraph(bill["buyer_gstin"] or "-", ls), Paragraph("<b>Place of Supply</b>", ls), Paragraph(place_of_supply or "-", ls)],
+        [Paragraph("<b>Reverse Charge</b>", ls), Paragraph(bill.get("reverse_charge", "No"), ls), Paragraph("<b>State Code</b>", ls), Paragraph(bill.get("place_of_supply_code", "-") or "-", ls)],
+    ], colWidths=[33*mm,57*mm,33*mm,57*mm])
+    meta.setStyle(TableStyle([("BOX",(0,0),(-1,-1),0.6,colors.black),("INNERGRID",(0,0),(-1,-1),0.4,colors.black),("BACKGROUND",(0,0),(-1,-1),light),("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),5),("BOTTOMPADDING",(0,0),(-1,-1),5),("LEFTPADDING",(0,0),(-1,-1),6)]))
+    story += [meta, Spacer(1,3*mm)]
+    party = Table([[
+        Paragraph(f"<b>Bill To</b><br/>{bill['buyer_name']}<br/>{buyer_address or '-'}<br/>Contact: {buyer_phone or '-'}<br/>State: {buyer_state or '-'}", ls),
+        Paragraph(f"<b>Ship To</b><br/>{bill['buyer_name']}<br/>{ship_address or '-'}<br/>Contact: {buyer_phone or '-'}<br/>State: {buyer_state or '-'}", ls)
+    ]], colWidths=[90*mm,90*mm])
+    party.setStyle(TableStyle([("BOX",(0,0),(-1,-1),0.6,colors.black),("INNERGRID",(0,0),(-1,-1),0.4,colors.black),("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6),("LEFTPADDING",(0,0),(-1,-1),6)]))
+    story += [party, Spacer(1,3*mm)]
+
+    if is_igst:
+        rows = [["#","Description","HSN/SAC","Qty","Unit","Rate","Taxable Value",f"IGST {bill['igst_rate']:.0f}%","Total"]]
+        for line in line_items:
+            qty_display = f"{int(line['qty'])}" if float(line["qty"]).is_integer() else f"{line['qty']:g}"
+            rows.append([str(line.get("line_no", 1)), line["item"], line["hsn_code"], qty_display, line.get("unit", "NOS"), f"{line['rate']:,.2f}", f"{line['taxable_value']:,.2f}", f"{line.get('igst',0):,.2f}", f"{line['line_total']:,.2f}"])
+        widths = [8*mm,42*mm,18*mm,12*mm,12*mm,18*mm,22*mm,22*mm,26*mm]
+    else:
+        rows = [["#","Description","HSN/SAC","Qty","Unit","Rate","Taxable Value",f"CGST {bill['cgst_rate']:.0f}%",f"SGST {bill['sgst_rate']:.0f}%","Total"]]
+        for line in line_items:
+            qty_display = f"{int(line['qty'])}" if float(line["qty"]).is_integer() else f"{line['qty']:g}"
+            rows.append([str(line.get("line_no", 1)), line["item"], line["hsn_code"], qty_display, line.get("unit", "NOS"), f"{line['rate']:,.2f}", f"{line['taxable_value']:,.2f}", f"{line.get('cgst',0):,.2f}", f"{line.get('sgst',0):,.2f}", f"{line['line_total']:,.2f}"])
+        widths = [8*mm,38*mm,18*mm,12*mm,12*mm,18*mm,22*mm,16*mm,16*mm,20*mm]
+    items = Table(rows, colWidths=widths, repeatRows=1)
+    items.setStyle(TableStyle([("BOX",(0,0),(-1,-1),0.6,colors.black),("INNERGRID",(0,0),(-1,-1),0.35,colors.black),("BACKGROUND",(0,0),(-1,0),nav),("TEXTCOLOR",(0,0),(-1,0),colors.white),("FONTNAME",(0,0),(-1,0),"Helvetica-Bold"),("FONTSIZE",(0,0),(-1,-1),8),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("ALIGN",(0,0),(0,-1),"CENTER"),("ALIGN",(2,1),(-1,-1),"RIGHT"),("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4),("LEFTPADDING",(0,0),(-1,-1),4),("RIGHTPADDING",(0,0),(-1,-1),4)]))
+    story += [items, Spacer(1,3*mm)]
+
+    total_rows = [[Paragraph("Subtotal:", rs), Paragraph(f"Rs {bill.get('subtotal', bill['amount']):,.2f}", rs)]]
+    if bill.get("discount", 0):
+        total_rows.append([Paragraph("Discount:", rs), Paragraph(f"Rs {bill.get('discount',0):,.2f}", rs)])
+    total_rows.append([Paragraph("Taxable Amount:", rs), Paragraph(f"Rs {bill.get('taxable_value', bill['amount']):,.2f}", rs)])
+    if bill.get("igst", 0):
+        total_rows.append([Paragraph(f"IGST @ {bill.get('igst_rate',0):.1f}%:", rs), Paragraph(f"Rs {bill.get('igst',0):,.2f}", rs)])
+    else:
+        total_rows.append([Paragraph(f"CGST @ {bill.get('cgst_rate',0):.1f}%:", rs), Paragraph(f"Rs {bill.get('cgst',0):,.2f}", rs)])
+        total_rows.append([Paragraph(f"SGST @ {bill.get('sgst_rate',0):.1f}%:", rs), Paragraph(f"Rs {bill.get('sgst',0):,.2f}", rs)])
+    total_rows.append([Paragraph("<b>Total Invoice Value:</b>", rs), Paragraph(f"<b>Rs {bill['invoice_value']:,.2f}</b>", rs)])
+    totals = Table(total_rows, colWidths=[32*mm,25*mm])
+    totals.setStyle(TableStyle([("BOX",(0,0),(-1,-1),0.4,colors.black),("INNERGRID",(0,0),(-1,-1),0.3,colors.black),("VALIGN",(0,0),(-1,-1),"MIDDLE"),("ALIGN",(0,0),(-1,-1),"RIGHT"),("TOPPADDING",(0,0),(-1,-1),4),("BOTTOMPADDING",(0,0),(-1,-1),4)]))
+    summary = Table([[
+        Paragraph(f"<b>Amount in Words</b><br/>{escape(amount_words_text)}", ls),
+        totals
+    ]], colWidths=[123*mm, 57*mm])
+    summary.setStyle(TableStyle([("BOX",(0,0),(-1,-1),0.6,colors.black),("INNERGRID",(0,0),(-1,-1),0.4,colors.black),("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6),("LEFTPADDING",(0,0),(-1,-1),6)]))
+    story += [summary, Spacer(1,3*mm)]
+    bank_text = "-"
+    if v_bank_name or v_bank_account or v_bank_ifsc:
+        parts = []
+        if v_bank_name:
+            parts.append(f"Bank: {escape(v_bank_name)}")
+        if v_bank_account:
+            parts.append(f"A/C: {escape(v_bank_account)}")
+        if v_bank_ifsc:
+            parts.append(f"IFSC: {escape(v_bank_ifsc)}")
+        bank_text = "<br/>".join(parts)
+    footer = Table([[
+        Paragraph(f"<b>Bank Details</b><br/>{bank_text}", ls),
+        Paragraph(f"<b>Terms & Conditions</b><br/>{escape(v_terms or 'Goods once sold will not be taken back.')}", ls)
+    ],[
+        Paragraph("Computer generated invoice. Subject to jurisdiction.", s("ftn2", fontSize=8, textColor=colors.grey)),
+        Paragraph(f"<b>For {escape(v_name)}</b><br/><br/><br/>Authorised Signatory", s("sig2", fontSize=9, fontName="Helvetica-Bold", alignment=TA_RIGHT, leading=13))
+    ]], colWidths=[90*mm,90*mm])
+    footer.setStyle(TableStyle([("BOX",(0,0),(-1,-1),0.6,colors.black),("INNERGRID",(0,0),(-1,-1),0.4,colors.black),("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6),("LEFTPADDING",(0,0),(-1,-1),6)]))
+    story.append(footer)
+    doc.build(story)
+    return path
+
+
+def record_item_lines(record):
+    lines = record.get("items") or []
+    return lines if lines else [{
+        "line_no": 1,
+        "item": record.get("item", "Goods"),
+        "hsn_code": record.get("hsn_code", "99999999"),
+        "qty": record.get("qty", 0),
+        "unit": record.get("unit", "NOS"),
+        "rate": record.get("rate", 0),
+        "taxable_value": record.get("taxable_value", record.get("amount", 0)),
+        "cgst_rate": record.get("cgst_rate", 0),
+        "sgst_rate": record.get("sgst_rate", 0),
+        "igst_rate": record.get("igst_rate", 0),
+        "cgst": record.get("cgst", 0),
+        "sgst": record.get("sgst", 0),
+        "igst": record.get("igst", 0),
+        "line_total": record.get("invoice_value", 0),
+    }]
+
+
+def sales_register_json(ca, bills, month=""):
+    records = [bill_row_to_record(b) for b in bills]
+    return {
+        "export_type": "sales_register",
+        "generated_at": datetime.now().isoformat(),
+        "month_filter": month or "all",
+        "count": len(records),
+        "records": records,
+    }
+
+
+def gstr1_like_json(ca, bills, month=""):
+    records = [bill_row_to_record(b) for b in bills]
+    invoices = []
+    for r in records:
+        invoice_items = []
+        for idx, line in enumerate(record_item_lines(r), 1):
+            invoice_items.append({
+                "num": idx,
+                "itm_det": {
+                    "txval": round(float(line.get("taxable_value", 0) or 0), 2),
+                    "rt": round(float(line.get("cgst_rate", 0) or 0) + float(line.get("sgst_rate", 0) or 0) + float(line.get("igst_rate", 0) or 0), 2),
+                    "camt": round(float(line.get("cgst", 0) or 0), 2),
+                    "samt": round(float(line.get("sgst", 0) or 0), 2),
+                    "iamt": round(float(line.get("igst", 0) or 0), 2),
+                    "csamt": 0.0,
+                },
+                "desc": line.get("item", "Goods"),
+                "hsn_sc": line.get("hsn_code", "99999999"),
+                "qty": line.get("qty", 0),
+                "unit": line.get("unit", "NOS"),
+            })
+        invoices.append({
+            "inum": r["invoice_no"],
+            "idt": r["date"],
+            "val": round(r["invoice_value"], 2),
+            "pos": r["place_of_supply_code"] or r["buyer_state_code"] or r["seller_state_code"],
+            "rchrg": "Y" if str(r.get("reverse_charge", "No")).lower() == "yes" else "N",
+            "etin": "" if r["buyer_gstin"] in ["", "UNREGISTERED"] else r["buyer_gstin"],
+            "inv_typ": "R",
+            "items": invoice_items,
+        })
+    return {
+        "export_type": "gstr1_like",
+        "generated_at": datetime.now().isoformat(),
+        "month_filter": month or "all",
+        "doc": {"count": len(invoices)},
+        "b2b": [inv for inv in invoices if inv["etin"]],
+        "b2cs": [inv for inv in invoices if not inv["etin"]],
+    }
+
+
+def compugst_export_rows(records):
+    b2b_rows, b2cs_rows = [], []
+    hsn_groups = {}
+    skipped = 0
+    for record in records:
+        invoice_no = (record.get("invoice_no") or "").strip()
+        invoice_date = compugst_export_date(record.get("date"))
+        invoice_value = round(float(record.get("invoice_value", 0) or 0), 2)
+        pos_code = (record.get("place_of_supply_code") or record.get("buyer_state_code") or record.get("seller_state_code") or "").strip()
+        pos_name = (record.get("place_of_supply") or record.get("buyer_state") or record.get("seller_state") or "").strip()
+        if not invoice_no or not invoice_date or invoice_value <= 0 or not pos_code:
+            skipped += 1
+            continue
+        common_invoice = {
+            "Invoice Number": invoice_no,
+            "Invoice Date": invoice_date,
+            "Invoice Value": invoice_value,
+            "Place Of Supply Code": pos_code,
+            "Place Of Supply": pos_name,
+        }
+        for line in record_item_lines(record):
+            taxable_value = round(float(line.get("taxable_value", 0) or 0), 2)
+            hsn_code = (line.get("hsn_code") or "").strip()
+            if taxable_value <= 0 or not hsn_code:
+                skipped += 1
+                continue
+            rate = round(float(line.get("cgst_rate", 0) or 0) + float(line.get("sgst_rate", 0) or 0) + float(line.get("igst_rate", 0) or 0), 2)
+            if rate <= 0:
+                skipped += 1
+                continue
+            row_common = {
+                **common_invoice,
+                "Rate": rate,
+                "Taxable Value": taxable_value,
+                "Integrated Tax Amount": round(float(line.get("igst", 0) or 0), 2),
+                "Central Tax Amount": round(float(line.get("cgst", 0) or 0), 2),
+                "State/UT Tax Amount": round(float(line.get("sgst", 0) or 0), 2),
+                "Cess Amount": 0.0,
+            }
+            if record_is_registered(record):
+                b2b_rows.append({
+                    "GSTIN/UIN of Recipient": record.get("buyer_gstin", ""),
+                    "Receiver Name": record.get("buyer_name", ""),
+                    **row_common,
+                })
+            else:
+                b2cs_rows.append({
+                    "Type": "OE",
+                    **row_common,
+                })
+            hsn_key = (
+                hsn_code,
+                line.get("item") or "",
+                (line.get("unit") or "NOS").strip().upper(),
+                rate,
+                "B2B" if record_is_registered(record) else "B2CS",
+            )
+            grp = hsn_groups.setdefault(hsn_key, {
+                "HSN/SAC": hsn_code,
+                "Description": line.get("item") or "",
+                "UQC": (line.get("unit") or "NOS").strip().upper(),
+                "Total Quantity": 0.0,
+                "Total Value": 0.0,
+                "Taxable Value": 0.0,
+                "Integrated Tax Amount": 0.0,
+                "Central Tax Amount": 0.0,
+                "State/UT Tax Amount": 0.0,
+                "Cess Amount": 0.0,
+                "Rate": rate,
+                "HSN Type": "B2B" if record_is_registered(record) else "B2CS",
+            })
+            grp["Total Quantity"] += float(line.get("qty", 0) or 0)
+            grp["Total Value"] += round(float(line.get("line_total", 0) or 0), 2)
+            grp["Taxable Value"] += taxable_value
+            grp["Integrated Tax Amount"] += row_common["Integrated Tax Amount"]
+            grp["Central Tax Amount"] += row_common["Central Tax Amount"]
+            grp["State/UT Tax Amount"] += row_common["State/UT Tax Amount"]
+    hsn_rows = []
+    for key in sorted(hsn_groups.keys(), key=lambda x: (x[0], x[1], x[4], x[3])):
+        row = hsn_groups[key]
+        for field in ["Total Quantity", "Total Value", "Taxable Value", "Integrated Tax Amount", "Central Tax Amount", "State/UT Tax Amount", "Cess Amount"]:
+            row[field] = round(row[field], 2)
+        hsn_rows.append(row)
+    return {"b2b": b2b_rows, "b2cs": b2cs_rows, "hsn": hsn_rows, "skipped": skipped}
+
+
+def _build_bill(parsed, gstin, sender, vendor):
+    vendor_id = vendor[0] if vendor else None
+    buyer = get_buyer(parsed["buyer_name"], vendor_id=vendor_id)
+    inv = get_next_invoice_no(vendor_id, parsed.get("date"))
+    bill = calculate(parsed, gstin, inv, vendor=vendor, buyer=buyer)
+    bill["vendor_name"] = vendor[2] if vendor else "Unknown"
+    bill["vendor_id"] = vendor_id
+    bill["buyer_id"] = buyer[0] if buyer else None
+    bill["billing_address"] = buyer[5] if buyer and len(buyer) > 5 else ""
+    bill["shipping_address"] = buyer[6] if buyer and len(buyer) > 6 else ""
+    bill["buyer_phone"] = buyer[3] if buyer and len(buyer) > 3 else ""
+    bill["seller_state"] = bill.get("seller_state") or (vendor[10] if vendor and len(vendor) > 10 else "")
+    bill["seller_state_code"] = bill.get("seller_state_code") or (vendor[11] if vendor and len(vendor) > 11 else "")
+    bill["buyer_state"] = bill.get("buyer_state") or (buyer[7] if buyer and len(buyer) > 7 else "")
+    bill["buyer_state_code"] = bill.get("buyer_state_code") or (buyer[8] if buyer and len(buyer) > 8 else "")
+    bill["place_of_supply"] = bill.get("place_of_supply") or bill["buyer_state"] or bill["seller_state"]
+    bill["place_of_supply_code"] = bill.get("place_of_supply_code") or bill["buyer_state_code"] or bill["seller_state_code"]
+    bill["financial_year"] = financial_year_for(bill["date"])
+    ca_id = vendor[7] if vendor and len(vendor) > 7 else None
+    ca_phone = vendor[6] if vendor else None
+    if not ca_id and ca_phone:
+        linked_ca = get_ca_by_phone(ca_phone)
+        if linked_ca:
+            ca_id = linked_ca[0]
+            set_vendor_ca_link(vendor_id, ca_id)
+    pdf_token = make_token()
+    path = make_pdf(bill, vendor)
+    save_bill(bill, path, pdf_token, ca_id)
+    gst_total = bill["cgst"] + bill["sgst"] + bill.get("igst", 0.0)
+    gst_label = f"IGST ({bill['igst_rate']:.0f}%)" if bill.get("igst", 0.0) else f"GST ({bill['cgst_rate'] + bill['sgst_rate']:.0f}%)"
+    ca_forwarded = bool(ca_id and ca_phone)
+    item_lines_text = "\n".join([f"- {line['item']} | {line['qty']} {line.get('unit','NOS')} | Rs{line['rate']:,.2f}" for line in bill.get("items", [])[:5]])
+    if ca_forwarded:
+        send_wa(ca_phone, f"New Bill from {bill['vendor_name']}\nInvoice: {bill['invoice_no']} | {bill['date']}\nBuyer: {bill['buyer_name']} ({bill['buyer_gstin']})\nItems:\n{item_lines_text}\nTaxable: Rs{bill['taxable_value']:,.2f}\n{gst_label}: Rs{gst_total:,.2f}\nTotal: Rs{bill['invoice_value']:,.2f}")
+    pdf_url = f"{public_app_base_url()}/bill/{pdf_token}"
+    ca_note = "Bill CA ko bhej diya gaya." if ca_forwarded else "CA account linked nahi mila, isliye bill dashboard par nahi dikh raha.\nCA ka sahi mobile number vendor registration ya vendor master mein update karein."
+    return (
+        f"Bill ready!\nInvoice: {bill['invoice_no']}\nBuyer: {bill['buyer_name']}\nItems: {bill.get('item_count', len(bill.get('items', [])))}\n{item_lines_text}\nAmount: Rs{bill['taxable_value']:,.2f}\n{gst_label}: Rs{gst_total:,.2f}\nTotal: Rs{bill['invoice_value']:,.2f}\n\n{ca_note}\n\nPDF Download (apne client ko bhejein):\n{pdf_url}"
+    )
+# --- MULTI ITEM OVERRIDES END ---
+
 app=Flask(__name__)
 app.secret_key=SECRET_KEY
 app.config.update(
