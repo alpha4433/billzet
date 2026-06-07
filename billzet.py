@@ -758,7 +758,7 @@ def amount_in_words(amount):
     return text + " Only"
 
 # ── Pending helpers ──
-BUYER_FLOW_FIELDS = ["gstin", "billing_address", "shipping_address", "phone", "state_code"]
+BUYER_FLOW_FIELDS = ["details"]
 
 def clean_gstin(value):
     upper = (value or "").upper().strip()
@@ -786,24 +786,62 @@ def buyer_state_name_from_code(code):
 def buyer_record_to_data(row):
     return {"id": row[0], "name": row[1], "gstin": row[2] or "UNREGISTERED", "phone": row[3] or "", "vendor_id": row[4], "billing_address": row[5] or "", "shipping_address": row[6] or "", "state": row[7] or "", "state_code": row[8] or ""}
 
+def apply_buyer_defaults(buyer_data, vendor=None):
+    gstin = (buyer_data.get("gstin") or "").strip().upper()
+    if buyer_data.get("billing_address") and not buyer_data.get("shipping_address"):
+        buyer_data["shipping_address"] = buyer_data["billing_address"]
+    if gstin and gstin != "UNREGISTERED":
+        state_code = gst_state_code(gstin)
+        if state_code:
+            buyer_data["state_code"] = state_code
+            buyer_data["state"] = buyer_state_name_from_code(state_code)
+    elif vendor:
+        vendor_state_code = gst_state_code(vendor[3] if len(vendor) > 3 else "", vendor[11] if len(vendor) > 11 else "")
+        if vendor_state_code and not buyer_data.get("state_code"):
+            buyer_data["state_code"] = vendor_state_code
+            buyer_data["state"] = buyer_state_name_from_code(vendor_state_code) or (vendor[10] if len(vendor) > 10 else "")
+    return buyer_data
+
 def buyer_missing_fields(data):
     missing = []
-    if not data.get("gstin"): missing.append("gstin")
-    if not data.get("billing_address"): missing.append("billing_address")
-    if not data.get("shipping_address"): missing.append("shipping_address")
-    if not data.get("phone"): missing.append("phone")
-    if not data.get("state_code"): missing.append("state_code")
+    if not data.get("gstin") or not data.get("billing_address") or not data.get("phone"):
+        missing.append("details")
     return missing
 
 def buyer_prompt(field, buyer_name, current):
-    if field == "gstin": return f"{buyer_name} pehli baar aa rahe hain.\nUnka GSTIN bhejein:\n(Unregistered hain to sirf 'NILL' likhein)"
-    if field == "billing_address": return f"{buyer_name} ka billing address bhejein.\nExample:\nShop No. 12, Bhanpuri, Raipur"
-    if field == "shipping_address": return f"{buyer_name} ka shipping address bhejein.\nAgar billing jaisa hi hai to 'SAME' likhein."
-    if field == "phone": return f"{buyer_name} ka 10-digit contact number bhejein.\nExample:\n9827151109"
-    if field == "state_code":
-        hint = current.get("state") or "22 for Chhattisgarh"
-        return f"{buyer_name} ka 2-digit state code bhejein.\nExample:\n{hint}"
-    return "Buyer details bhejein."
+    if field == "details":
+        return (
+            f"{buyer_name} is a new buyer.\n\n"
+            "Send details in one message:\n"
+            "GSTIN, Address, Phone\n\n"
+            "Example:\n"
+            "22ABCDE1234F1Z5, Shop No. 12 Raipur, 9827151109\n\n"
+            "If no GSTIN:\n"
+            "NILL, Shop No. 12 Raipur, 9827151109"
+        )
+    return "Send buyer details: GSTIN, Address, Phone"
+
+def parse_buyer_details_message(message):
+    msg = (message or "").strip()
+    parts = [p.strip() for p in msg.split(",") if p.strip()]
+    if len(parts) >= 3:
+        gstin = clean_gstin(parts[0])
+        phone = clean_phone(parts[-1])
+        address = ", ".join(parts[1:-1]).strip()
+        if gstin and len(address) >= 5 and phone:
+            return {"gstin": gstin, "billing_address": address, "shipping_address": address, "phone": phone}
+    gstin_match = re.search(r"\b(?:\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]|NILL|NIL|NO|UNREGISTERED)\b", msg, re.IGNORECASE)
+    phone = clean_phone(msg)
+    if not gstin_match or not phone:
+        return None
+    gstin = clean_gstin(gstin_match.group(0))
+    address = msg
+    address = re.sub(re.escape(gstin_match.group(0)), "", address, flags=re.IGNORECASE)
+    address = re.sub(r"\b\d{10}\b", "", address)
+    address = re.sub(r"[,|/]+", " ", address).strip()
+    if gstin and len(address) >= 5:
+        return {"gstin": gstin, "billing_address": address, "shipping_address": address, "phone": phone}
+    return None
 
 def save_buyer_flow(sender, raw_msg, parsed, buyer_data, current_field):
     payload = {"mode": "buyer_onboarding", "parsed": parsed, "buyer_data": buyer_data, "current_field": current_field}
@@ -817,6 +855,7 @@ def save_buyer_flow(sender, raw_msg, parsed, buyer_data, current_field):
 def start_or_resume_buyer_flow(sender, raw_msg, parsed, vendor, buyer_row=None, buyer_gstin=None):
     buyer_data = buyer_record_to_data(buyer_row) if buyer_row else {"name": parsed["buyer_name"], "gstin": buyer_gstin or "", "phone": "", "vendor_id": vendor[0] if vendor else None, "billing_address": "", "shipping_address": "", "state": "", "state_code": ""}
     if buyer_gstin: buyer_data["gstin"] = buyer_gstin
+    apply_buyer_defaults(buyer_data, vendor)
     missing = buyer_missing_fields(buyer_data)
     if not missing:
         save_buyer(buyer_data["name"], buyer_data["gstin"], vendor_id=buyer_data.get("vendor_id"), phone=buyer_data.get("phone", ""), billing_address=buyer_data.get("billing_address", ""), shipping_address=buyer_data.get("shipping_address", ""), state=buyer_data.get("state", ""), state_code=buyer_data.get("state_code", ""))
@@ -834,25 +873,27 @@ def handle_buyer_pending(sender, message, pending, vendor):
     parsed = payload.get("parsed", {})
     current_field = payload.get("current_field", "gstin")
     msg = message.strip()
-    if current_field == "gstin":
-        gstin = clean_gstin(msg)
-        if not gstin: return f"GSTIN sahi nahi laga.\n{buyer_data['name']} ka 15-digit GSTIN bhejein,\nya 'NILL' likhein agar unregistered hain."
-        buyer_data["gstin"] = gstin
-    elif current_field == "billing_address":
-        if len(msg) < 5: return f"{buyer_data['name']} ka sahi billing address bhejein."
-        buyer_data["billing_address"] = msg
-    elif current_field == "shipping_address":
-        buyer_data["shipping_address"] = buyer_data.get("billing_address", "") if msg.upper() == "SAME" else msg
-        if len((buyer_data["shipping_address"] or "").strip()) < 5: return f"{buyer_data['name']} ka sahi shipping address bhejein ya 'SAME' likhein."
-    elif current_field == "phone":
-        phone = clean_phone(msg)
-        if not phone: return f"{buyer_data['name']} ka sahi 10-digit contact number bhejein."
-        buyer_data["phone"] = phone
-    elif current_field == "state_code":
-        state_code = clean_state_code(msg)
-        if not state_code: return f"{buyer_data['name']} ka valid 2-digit state code bhejein.\nExample: 22 for Chhattisgarh"
-        buyer_data["state_code"] = state_code
-        buyer_data["state"] = buyer_state_name_from_code(state_code)
+    legacy_fields = {"gstin", "billing_address", "shipping_address", "phone", "state_code"}
+    if current_field in legacy_fields:
+        details = parse_buyer_details_message(msg)
+        if not details:
+            save_buyer_flow(sender, pending[2], parsed, buyer_data, "details")
+            return buyer_prompt("details", buyer_data.get("name", "Buyer"), buyer_data)
+        buyer_data.update(details)
+        apply_buyer_defaults(buyer_data, vendor)
+    elif current_field == "details":
+        details = parse_buyer_details_message(msg)
+        if not details:
+            return (
+                "Please send buyer details in one message:\n"
+                "GSTIN, Address, Phone\n\n"
+                "Example:\n"
+                "22ABCDE1234F1Z5, Shop No. 12 Raipur, 9827151109\n\n"
+                "If no GSTIN:\n"
+                "NILL, Shop No. 12 Raipur, 9827151109"
+            )
+        buyer_data.update(details)
+        apply_buyer_defaults(buyer_data, vendor)
     next_missing = buyer_missing_fields(buyer_data)
     if next_missing:
         next_field = next_missing[0]
@@ -904,7 +945,7 @@ def restart_registration(sender):
     REGISTERING.pop(sender, None)
     delete_pending_for_sender(sender)
     REGISTERING[sender] = {"step": 1, "data": {}}
-    return "Registration restart ho gaya.\n\nStep 1/4: Apni firm ka naam batayein\nExample: Moolchand Polymers"
+    return "Registration restarted.\n\nStep 1/4: Send your firm name.\nExample: Moolchand Polymers"
 def update_vendor(vendor_id, name, gstin, phone, address="", email="", state="", state_code="", bank_name="", bank_account_no="", bank_ifsc="", terms_text=""):
     with db_connect() as c:
         c.execute("""UPDATE vendors
@@ -959,32 +1000,32 @@ def handle_registration(sender,message):
     msg=message.strip()
     if sender not in REGISTERING:
         REGISTERING[sender]={"step":1,"data":{}}
-        return "Namaskar! BillZet mein swagat hai.\n\nPehle ek baar registration karein:\n\nStep 1/4: Apni firm ka naam batayein\nExample: Moolchand Polymers"
+        return "Welcome to BillZet.\n\nOne-time registration first.\n\nStep 1/4: Send your firm name.\nExample: Moolchand Polymers"
     state=REGISTERING[sender]; step=state["step"]
     if step==1:
         state["data"]["name"]=msg.title(); state["step"]=2
-        return f"Firm: {msg.title()}\n\nStep 2/4: Apna GSTIN batayein\nExample: 22AENPJ5428A1ZX\n(GSTIN nahi hai to 'NILL' likhein)"
+        return f"Firm: {msg.title()}\n\nStep 2/4: Send your GSTIN.\nExample: 22AENPJ5428A1ZX\nIf you do not have GSTIN, send NILL."
     if step==2:
         upper=msg.upper().strip()
         is_gstin=bool(re.match(r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$",upper))
         is_nil=upper in ["NILL","NIL","NO","NAHI"]
-        if not is_gstin and not is_nil: return "GSTIN 15 digits ka hona chahiye.\nDobara bhejein ya 'NILL' likhein."
+        if not is_gstin and not is_nil: return "GSTIN should be 15 characters.\nSend GSTIN again, or send NILL if unregistered."
         state["data"]["gstin"]=upper if is_gstin else "UNREGISTERED"; state["step"]=3
-        return "Step 3/4: Apna mobile number batayein\nExample: 9525413875"
+        return "Step 3/4: Send your mobile number.\nExample: 9525413875"
     if step==3:
         phone=re.sub(r"\D","",msg)
-        if len(phone)<10: return "Sahi 10-digit mobile number batayein."
+        if len(phone)<10: return "Please send a valid 10-digit mobile number."
         state["data"]["phone"]=phone[-10:]; state["step"]=4
-        return "Step 4/4: Apne CA ka mobile number batayein\nBills seedha unhe jayenge.\nExample: 9826XXXXXX"
+        return "Step 4/4: Send your CA mobile number.\nBills will be forwarded to them.\nExample: 9826XXXXXX"
     if step==4:
         ca_phone=re.sub(r"\D","",msg)
-        if len(ca_phone)<10: return "CA ka sahi 10-digit number batayein."
+        if len(ca_phone)<10: return "Please send a valid 10-digit CA number."
         ca_phone=ca_phone[-10:]; d=state["data"]
         ca=get_ca_by_phone(ca_phone); ca_id=ca[0] if ca else None
         save_vendor(sender=sender,name=d["name"],gstin=d["gstin"],phone=d["phone"],ca_phone=f"whatsapp:+91{ca_phone}",ca_id=ca_id)
         del REGISTERING[sender]
-        return f"Registration ho gaya!\n\nFirm: {d['name']}\nGSTIN: {d['gstin']}\nCA: +91{ca_phone}\n\nAb bill banane ke liye preferred format use karein:\n\n{MULTI_ITEM_EXAMPLE}\n\nTemplate dekhne ke liye 'template' bhejein. Agar chat atak jaye to 'register' bhejein."
-    return "Kuch galat ho gaya. Dobara /chat kholein ya 'register' bhejkar phir se shuru karein."
+        return f"Registration complete.\n\nFirm: {d['name']}\nGSTIN: {d['gstin']}\nCA: +91{ca_phone}\n\nSend bills in this format:\n\n{MULTI_ITEM_EXAMPLE}\n\nSend 'template' for sample format. Send 'register' to restart registration."
+    return "Something went wrong. Send 'register' to start again."
 
 # ════════════════════════════════════════════
 # PARSER
@@ -1220,7 +1261,7 @@ def process(sender,message):
     if parsed and parsed.get("_error"):
         return parsed["_error"]
     if not parsed:
-        return "Samajh nahi aaya. Preferred format:\n\n" + MULTI_ITEM_EXAMPLE + "\n\nYa single item ke liye:\nBuyer: Keshar Packs\\nDate: aaj\\n\\nBags | 30 nos | 1141\\n\\nCommands: register | status | cancel | help | template"
+        return "I could not understand this bill. Please use this format:\n\n" + MULTI_ITEM_EXAMPLE + "\n\nCommands: register | status | cancel | help | template"
     vendor_id=vendor[0] if vendor else None
     buyer=get_buyer(parsed["buyer_name"],vendor_id=vendor_id)
     if buyer:
@@ -1269,8 +1310,8 @@ def _build_bill(parsed,gstin,sender,vendor):
     if ca_forwarded:
         send_wa(ca_phone,f"New Bill from {bill['vendor_name']}\nInvoice: {bill['invoice_no']} | {bill['date']}\nBuyer: {bill['buyer_name']} ({bill['buyer_gstin']})\nItem: {bill['item']} (HSN: {bill['hsn_code']})\nQty: {bill['qty']} x Rs{bill['rate']} = Rs{bill['taxable_value']:,.2f}\n{gst_label}: Rs{gst_total:,.2f}\nTotal: Rs{bill['invoice_value']:,.2f}")
     pdf_url=f"{public_app_base_url()}/bill/{pdf_token}"
-    ca_note = "Bill CA ko bhej diya gaya." if ca_forwarded else "CA account linked nahi mila, isliye bill dashboard par nahi dikh raha.\nCA ka sahi mobile number vendor registration ya vendor master mein update karein."
-    return (f"Bill ready!\nInvoice: {bill['invoice_no']}\nBuyer: {bill['buyer_name']}\nItem: {bill['item']} | HSN: {bill['hsn_code']}\nAmount: Rs{bill['taxable_value']:,.2f}\n{gst_label}: Rs{gst_total:,.2f}\nTotal: Rs{bill['invoice_value']:,.2f}\n\n{ca_note}\n\nPDF Download (apne client ko bhejein):\n{pdf_url}")
+    ca_note = "Bill forwarded to CA." if ca_forwarded else "CA account is not linked, so this bill may not appear on the CA dashboard.\nUpdate the correct CA mobile number in vendor registration or vendor master."
+    return (f"Bill ready!\nInvoice: {bill['invoice_no']}\nBuyer: {bill['buyer_name']}\nItem: {bill['item']} | HSN: {bill['hsn_code']}\nAmount: Rs{bill['taxable_value']:,.2f}\n{gst_label}: Rs{gst_total:,.2f}\nTotal: Rs{bill['invoice_value']:,.2f}\n\n{ca_note}\n\nPDF Download - send to client:\n{pdf_url}")
 
 # ════════════════════════════════════════════
 # FLASK
@@ -1322,7 +1363,7 @@ def parse_flexible_date(text):
 
 MULTI_ITEM_EXAMPLE = (
     "Buyer: Vijay Traders\n"
-    "Date: aaj\n\n"
+    "Date: today\n\n"
     "Laptop, 2 pcs, 45000\n"
     "Mobile, 5 pcs, 18000\n"
     "Bags, 4 pcs, 1200"
@@ -1331,27 +1372,25 @@ MULTI_ITEM_EXAMPLE = (
 
 def template_message():
     return (
-        "Bill bhejne ka easiest format:\n\n"
+        "Best bill format:\n\n"
         f"{MULTI_ITEM_EXAMPLE}\n\n"
-        "Numbering optional hai. Ye bhi chalega:\n"
-        "Laptop / 2 pcs / 45000 bhi chalega\n"
-        "Mobile | 5 pcs | 18000 bhi chalega\n\n"
-        "Single item ke liye bhi same format use karein:\n"
-        "Buyer: Keshar Packs\nDate: aaj\n\nBags | 30 nos | 1141"
+        "Date is optional. If you skip it, today will be used.\n\n"
+        "For one item:\n"
+        "Buyer: Keshar Packs\n\nBags, 30 nos, 1141"
     )
 
 
 def help_message(sender):
     vendor = get_vendor(sender)
-    status = f"Registered vendor: {vendor[2]}" if vendor else "Abhi registration complete nahi hai."
+    status = f"Registered vendor: {vendor[2]}" if vendor else "Registration is not complete yet."
     return (
         "BillZet Help\n\n"
         "Commands:\n"
-        "register - registration restart\n"
-        "status - current step dekhein\n"
-        "cancel - current flow clear karein\n"
-        "template - bill format dekhein\n"
-        "help - ye message dubara dekhein\n\n"
+        "register - restart registration\n"
+        "status - check current status\n"
+        "cancel - clear current flow\n"
+        "template - see bill format\n"
+        "help - show this message\n\n"
         f"{status}\n\n"
         f"Recommended format:\n\n{MULTI_ITEM_EXAMPLE}"
     )
@@ -1361,7 +1400,7 @@ def status_message(sender):
     if sender in REGISTERING:
         step = REGISTERING[sender].get("step", 1)
         mapping = {1: "firm name", 2: "GSTIN", 3: "vendor mobile", 4: "CA mobile"}
-        return f"Registration in progress. BillZet abhi {mapping.get(step, 'details')} ka wait kar raha hai. Agar phir se shuru karna ho to 'register' bhejein."
+        return f"Registration in progress. Waiting for {mapping.get(step, 'details')}. Send 'register' to restart."
     pending = get_pending(sender)
     if pending:
         try:
@@ -1371,17 +1410,17 @@ def status_message(sender):
         if payload.get("mode") == "buyer_onboarding":
             field = payload.get("current_field", "gstin")
             buyer = (payload.get("buyer_data") or {}).get("name", "buyer")
-            return f"Buyer onboarding pending hai. {buyer} ke liye {field.replace('_', ' ')} chahiye."
+            return f"Buyer setup pending for {buyer}. Waiting for {field.replace('_', ' ')}."
     vendor = get_vendor(sender)
     if vendor:
-        return f"Aap registered hain as {vendor[2]}. Naya bill bhejne ke liye 'template' dekh sakte hain."
-    return "Abhi registration start nahi hua. 'register' bhejein."
+        return f"You are registered as {vendor[2]}. Send 'template' to see the bill format."
+    return "Registration has not started. Send 'register'."
 
 
 def cancel_current_flow(sender):
     REGISTERING.pop(sender, None)
     delete_pending_for_sender(sender)
-    return "Current flow cancel ho gaya. Dobara shuru karne ke liye 'register' ya 'template' bhejein."
+    return "Current flow cleared. Send 'register' or 'template' to start again."
 
 
 def parse_line_item(raw_line, vendor=None):
@@ -1447,7 +1486,7 @@ def parse_structured_message(message, vendor=None):
             bad_lines.append(line)
     if bad_lines:
         return {
-            "_error": "Ye line samajh nahi aayi:\n- " + "\n- ".join(bad_lines[:3]) + "\n\nPlease resend like:\nProduct, Qty Unit, Rate\nLaptop, 2 pcs, 45000"
+            "_error": "I could not read this line:\n- " + "\n- ".join(bad_lines[:3]) + "\n\nPlease resend like:\nProduct, Qty Unit, Rate\nLaptop, 2 pcs, 45000"
         }
     if not item_lines:
         return None
@@ -2000,9 +2039,9 @@ def _build_bill(parsed, gstin, sender, vendor):
     if ca_forwarded:
         send_wa(ca_phone, f"New Bill from {bill['vendor_name']}\nInvoice: {bill['invoice_no']} | {bill['date']}\nBuyer: {bill['buyer_name']} ({bill['buyer_gstin']})\nItems:\n{item_lines_text}\nTaxable: Rs{bill['taxable_value']:,.2f}\n{gst_label}: Rs{gst_total:,.2f}\nTotal: Rs{bill['invoice_value']:,.2f}")
     pdf_url = f"{public_app_base_url()}/bill/{pdf_token}"
-    ca_note = "Bill CA ko bhej diya gaya." if ca_forwarded else "CA account linked nahi mila, isliye bill dashboard par nahi dikh raha.\nCA ka sahi mobile number vendor registration ya vendor master mein update karein."
+    ca_note = "Bill forwarded to CA." if ca_forwarded else "CA account is not linked, so this bill may not appear on the CA dashboard.\nUpdate the correct CA mobile number in vendor registration or vendor master."
     return (
-        f"Bill ready!\nInvoice: {bill['invoice_no']}\nBuyer: {bill['buyer_name']}\nItems: {bill.get('item_count', len(bill.get('items', [])))}\n{item_lines_text}\nAmount: Rs{bill['taxable_value']:,.2f}\n{gst_label}: Rs{gst_total:,.2f}\nTotal: Rs{bill['invoice_value']:,.2f}\n\n{ca_note}\n\nPDF Download (apne client ko bhejein):\n{pdf_url}"
+        f"Bill ready!\nInvoice: {bill['invoice_no']}\nBuyer: {bill['buyer_name']}\nItems: {bill.get('item_count', len(bill.get('items', [])))}\n{item_lines_text}\nAmount: Rs{bill['taxable_value']:,.2f}\n{gst_label}: Rs{gst_total:,.2f}\nTotal: Rs{bill['invoice_value']:,.2f}\n\n{ca_note}\n\nPDF Download - send to client:\n{pdf_url}"
     )
 # --- MULTI ITEM OVERRIDES END ---
 
@@ -2702,11 +2741,11 @@ CHAT_HTML="""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta na
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500&display=swap" rel="stylesheet">
 <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'DM Sans',sans-serif;background:#e5ddd5;height:100vh;display:flex;flex-direction:column}.wa-header{background:#075e54;padding:12px 16px;display:flex;align-items:center;gap:12px;color:white;flex-shrink:0}.wa-avatar{width:40px;height:40px;border-radius:50%;background:#25d366;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700}.wa-name{font-size:16px;font-weight:500}.wa-sub{font-size:12px;color:rgba(255,255,255,.7)}.chat-area{flex:1;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:8px}.msg{max-width:78%;padding:8px 12px;border-radius:8px;font-size:14px;line-height:1.6;word-break:break-word;white-space:pre-wrap}.msg-user{background:#dcf8c6;align-self:flex-end;border-bottom-right-radius:2px}.msg-bot{background:#fff;align-self:flex-start;border-bottom-left-radius:2px}.msg-time{font-size:10px;color:rgba(0,0,0,.4);text-align:right;margin-top:4px}.msg-bot .msg-time{text-align:left}.typing{background:#fff;border-radius:8px;padding:10px 14px;align-self:flex-start;display:none}.typing span{display:inline-block;width:8px;height:8px;background:#aaa;border-radius:50%;animation:bonce .8s infinite;margin:0 2px}.typing span:nth-child(2){animation-delay:.15s}.typing span:nth-child(3){animation-delay:.3s}@keyframes bonce{0%,60%,100%{transform:translateY(0)}30%{transform:translateY(-6px)}}.input-area{background:#f0f0f0;padding:8px 12px;display:flex;gap:8px;align-items:center;flex-shrink:0}.msg-input{flex:1;background:#fff;border:none;border-radius:24px;padding:10px 16px;font-size:15px;font-family:'DM Sans',sans-serif;outline:none;resize:none;max-height:100px;overflow-y:auto}.send-btn{width:44px;height:44px;border-radius:50%;background:#075e54;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}.send-btn svg{fill:white;width:22px;height:22px}.bill-card{background:#f0fff4;border:1px solid #c3e6cb;border-radius:6px;padding:10px 12px;margin-top:4px;font-size:13px}.bill-title{font-weight:600;color:#075e54;margin-bottom:6px;font-size:14px}.bill-row{display:flex;justify-content:space-between;margin:3px 0;color:#333}.bill-total{border-top:1px solid #c3e6cb;margin-top:6px;padding-top:6px;font-weight:700;display:flex;justify-content:space-between}.pdf-btn{display:block;margin-top:10px;background:#075e54;color:#fff;padding:9px 16px;border-radius:6px;font-size:13px;font-weight:600;text-align:center;text-decoration:none}</style></head>
 <body>
-<div class="wa-header"><div class="wa-avatar">B</div><div><div class="wa-name">BillZet</div><div class="wa-sub">Bill banao, CA ko bhejo</div></div></div>
+<div class="wa-header"><div class="wa-avatar">B</div><div><div class="wa-name">BillZet</div><div class="wa-sub">Create bills and forward to CA</div></div></div>
 <div class="chat-area" id="chatArea"></div>
 <div class="typing" id="typing"><span></span><span></span><span></span></div>
 <div class="input-area">
-<textarea class="msg-input" id="msgInput" placeholder="Message likhein..." rows="1" onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
+<textarea class="msg-input" id="msgInput" placeholder="Type a message..." rows="1" onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
 <button class="send-btn" onclick="sendMsg()"><svg viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg></button>
 </div>
 <script>
@@ -2720,10 +2759,10 @@ function addMsg(text,isUser){
   const div=document.createElement('div');div.className='msg '+(isUser?'msg-user':'msg-bot');
   if(!isUser&&text.includes('Bill ready')){
     const lines=text.split('\\n').filter(l=>l.trim());let pdfUrl='';
-    let html='<div class="bill-card"><div class="bill-title">Bill Tayaar!</div>';
+    let html='<div class="bill-card"><div class="bill-title">Bill Ready</div>';
     lines.forEach(line=>{
       if(line.includes('Bill ready'))return;
-      if(line.includes('Bill CA ko'))return;
+      if(line.includes('Bill forwarded to CA'))return;
       if(line.includes('PDF Download'))return;
       if(line.startsWith('http')){pdfUrl=line.trim();return;}
       const parts=line.split(':');
@@ -2733,8 +2772,8 @@ function addMsg(text,isUser){
         else{html+=`<div class="bill-row"><span>${key}</span><span>${val}</span></div>`}
       }
     });
-    html+='<div style="margin-top:8px;font-size:12px;color:#075e54">CA ko forward ho gaya ✓</div>';
-    if(pdfUrl)html+=`<a href="${pdfUrl}" target="_blank" class="pdf-btn">📄 Bill PDF Download — Client ko bhejein</a>`;
+    html+='<div style="margin-top:8px;font-size:12px;color:#075e54">Forwarded to CA</div>';
+    if(pdfUrl)html+=`<a href="${pdfUrl}" target="_blank" class="pdf-btn">Bill PDF Download - Send to client</a>`;
     html+='</div>';div.innerHTML=html;
   }else{div.innerText=text;}
   div.innerHTML+=`<div class="msg-time">${now()}</div>`;
@@ -2743,14 +2782,14 @@ function addMsg(text,isUser){
 async function autoSend(msg){
   chatArea.appendChild(typing);typing.style.display='block';
   try{const r=await fetch('/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:msg,sender:sessionId})});const d=await r.json();typing.style.display='none';addMsg(d.reply||'Error',false);}
-  catch(e){typing.style.display='none';addMsg('Server se connect nahi ho paya.',false)}
+  catch(e){typing.style.display='none';addMsg('Could not connect to server.',false)}
 }
 async function sendMsg(){
   const text=input.value.trim();if(!text)return;
   input.value='';input.style.height='auto';addMsg(text,true);
   chatArea.appendChild(typing);typing.style.display='block';chatArea.scrollTop=chatArea.scrollHeight;
-  try{const r=await fetch('/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text,sender:sessionId})});const d=await r.json();typing.style.display='none';addMsg(d.reply||'Kuch galat ho gaya.',false);}
-  catch(e){typing.style.display='none';addMsg('Server se connect nahi ho paya.',false)}
+  try{const r=await fetch('/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text,sender:sessionId})});const d=await r.json();typing.style.display='none';addMsg(d.reply||'Something went wrong.',false);}
+  catch(e){typing.style.display='none';addMsg('Could not connect to server.',false)}
 }
 </script></body></html>"""
 
