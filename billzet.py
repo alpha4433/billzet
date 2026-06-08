@@ -637,11 +637,36 @@ def save_buyer(name,gstin,vendor_id=None,phone="",billing_address="",shipping_ad
         return cur.lastrowid
 
 # ── HSN helpers ──
+def clean_hsn_code(value):
+    code = re.sub(r"\D", "", value or "")
+    return code if 4 <= len(code) <= 8 else ""
+
 def get_hsn(hsn_code):
     with db_connect() as c: row=c.execute("SELECT * FROM hsn_codes WHERE hsn_code=?",(hsn_code,)).fetchone()
     return row or ("99999999","General goods",9.0,9.0)
 def get_all_hsn():
-    with db_connect() as c: return c.execute("SELECT * FROM hsn_codes ORDER BY description").fetchall()
+    with db_connect() as c: return c.execute("SELECT * FROM hsn_codes ORDER BY hsn_code").fetchall()
+def hsn_exists(hsn_code):
+    code = clean_hsn_code(hsn_code)
+    if not code:
+        return False
+    with db_connect() as c:
+        return bool(c.execute("SELECT 1 FROM hsn_codes WHERE hsn_code=?", (code,)).fetchone())
+def save_hsn_code(hsn_code, description, cgst_rate=9.0, sgst_rate=9.0):
+    code = clean_hsn_code(hsn_code)
+    if not code:
+        raise ValueError("HSN code must be 4 to 8 digits.")
+    desc = (description or "General goods").strip()
+    cgst = round(float(cgst_rate or 0), 2)
+    sgst = round(float(sgst_rate or 0), 2)
+    if cgst < 0 or sgst < 0:
+        raise ValueError("GST rates cannot be negative.")
+    with db_connect() as c:
+        c.execute("""INSERT INTO hsn_codes(hsn_code,description,cgst_rate,sgst_rate)
+                     VALUES(?,?,?,?)
+                     ON CONFLICT(hsn_code) DO UPDATE SET description=excluded.description,cgst_rate=excluded.cgst_rate,sgst_rate=excluded.sgst_rate""",
+                  (code, desc, cgst, sgst))
+    return code
 
 def normalize_product_text(text):
     cleaned = re.sub(r"[^a-z0-9\s]", " ", (text or "").lower())
@@ -2451,7 +2476,7 @@ def vendors_page(ca):
 PRODUCTS_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet Products</title>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
 <style>:root{--navy:#0f2044;--gold:#c9a84c;--cream:#f8f5f0;--white:#fff;--muted:#6b7280;--border:#e5e0d8}*{margin:0;padding:0;box-sizing:border-box}body{font-family:'DM Sans',sans-serif;background:var(--cream)}header{background:var(--navy);padding:16px 32px;display:flex;align-items:center;justify-content:space-between}.logo{font-family:'Playfair Display',serif;color:#fff;font-size:20px}.logo span{color:var(--gold)}.btn{padding:9px 20px;border-radius:4px;font-size:13px;font-weight:500;cursor:pointer;border:none;font-family:'DM Sans',sans-serif;text-decoration:none;display:inline-block}.btn-gold{background:var(--gold);color:var(--navy)}.btn-ghost{background:transparent;color:rgba(255,255,255,.7);border:1px solid rgba(255,255,255,.25)}.main{padding:28px 32px;max-width:1180px;margin:0 auto}.card{background:#fff;border:1px solid var(--border);border-radius:8px;padding:24px 28px;margin-bottom:24px}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}.fgrp{display:flex;flex-direction:column;gap:5px}label{font-size:12px;color:var(--muted);font-weight:500;text-transform:uppercase;letter-spacing:.05em}input,select{padding:9px 12px;border:1px solid var(--border);border-radius:4px;font-size:14px;font-family:'DM Sans',sans-serif;background:var(--cream)}table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--border);border-radius:8px;overflow:hidden}thead{background:var(--navy)}th{padding:11px 14px;text-align:left;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.8)}td{padding:11px 14px;font-size:13px;border-bottom:1px solid var(--border)}.del{background:transparent;border:1px solid #fca5a5;color:#dc2626;padding:4px 10px;border-radius:4px;font-size:11px;cursor:pointer;font-family:'DM Sans',sans-serif}.ok{color:#16a34a;font-size:13px;display:none}.er{color:#dc2626;font-size:13px;display:none}</style></head>
-<body><header><div class="logo">Bill<span>Zet</span></div><div style="display:flex;gap:10px"><a href="/" class="btn btn-ghost">Dashboard</a><a href="/vendors" class="btn btn-ghost">Vendors</a><a href="/chat" class="btn btn-gold">Vendor Chat</a></div></header>
+<body><header><div class="logo">Bill<span>Zet</span></div><div style="display:flex;gap:10px"><a href="/" class="btn btn-ghost">Dashboard</a><a href="/vendors" class="btn btn-ghost">Vendors</a><a href="/hsn" class="btn btn-ghost">HSN Master</a><a href="/chat" class="btn btn-gold">Vendor Chat</a></div></header>
 <div class="main">
 <div class="card"><div style="font-size:14px;font-weight:600;color:#0f2044;margin-bottom:16px;text-transform:uppercase;letter-spacing:.05em">Vendor Product Master</div>
 <div class="grid">
@@ -2460,6 +2485,8 @@ PRODUCTS_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet
 <div class="fgrp"><label>Aliases</label><input id="pa" placeholder="e.g. bags, bag, plastic bag"></div>
 <div class="fgrp"><label>Unit</label><input id="pu" placeholder="e.g. NOS" value="NOS"></div>
 <div class="fgrp"><label>HSN Code *</label><input id="ph" placeholder="e.g. 39239090"></div>
+<div class="fgrp"><label>HSN Description</label><input id="pd" placeholder="e.g. Plastic articles"></div>
+<div class="fgrp"><label>Total GST %</label><input id="pg" type="number" step="0.01" min="0" placeholder="e.g. 18" value="18"></div>
 </div>
 <div style="margin-top:18px;display:flex;gap:10px;align-items:center"><button class="btn btn-gold" onclick="addP()">Save Product</button><span class="ok" id="ok">Saved!</span><span class="er" id="er"></span></div>
 </div>
@@ -2467,12 +2494,12 @@ PRODUCTS_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet
 </div>
 <script>
 async function addP(){
-  const vendorId=document.getElementById('pv').value,name=document.getElementById('pn').value.trim(),aliases=document.getElementById('pa').value.trim(),unit=document.getElementById('pu').value.trim(),hsn=document.getElementById('ph').value.trim();
+  const vendorId=document.getElementById('pv').value,name=document.getElementById('pn').value.trim(),aliases=document.getElementById('pa').value.trim(),unit=document.getElementById('pu').value.trim(),hsn=document.getElementById('ph').value.trim(),hsnDescription=document.getElementById('pd').value.trim(),gstRate=document.getElementById('pg').value.trim();
   const ok=document.getElementById('ok'),er=document.getElementById('er');ok.style.display='none';er.style.display='none';
   if(!vendorId){er.textContent='Vendor required.';er.style.display='inline';return;}
   if(!name){er.textContent='Product name required.';er.style.display='inline';return;}
   if(!hsn){er.textContent='HSN code required.';er.style.display='inline';return;}
-  const r=await fetch('/api/add_product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vendor_id:vendorId,name,aliases,unit,hsn_code:hsn})});
+  const r=await fetch('/api/add_product',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({vendor_id:vendorId,name,aliases,unit,hsn_code:hsn,hsn_description:hsnDescription,gst_rate:gstRate})});
   const d=await r.json();
   if(d.success){ok.style.display='inline';setTimeout(()=>location.reload(),700);}
   else{er.textContent=d.error||'Error.';er.style.display='inline';}
@@ -2661,16 +2688,25 @@ def api_add_product(ca):
     name=data.get("name","").strip()
     aliases=data.get("aliases","").strip()
     unit=(data.get("unit","NOS") or "NOS").strip().upper()
-    hsn_code=data.get("hsn_code","").strip()
+    hsn_code=clean_hsn_code(data.get("hsn_code",""))
+    hsn_description=data.get("hsn_description","").strip() or name
+    try:
+        gst_rate=round(float(data.get("gst_rate", 18) or 18), 2)
+    except Exception:
+        return jsonify({"success":False,"error":"Valid GST rate required."})
     if not name:
         return jsonify({"success":False,"error":"Product name required."})
+    if not hsn_code:
+        return jsonify({"success":False,"error":"HSN code must be 4 to 8 digits."})
+    if gst_rate < 0:
+        return jsonify({"success":False,"error":"GST rate cannot be negative."})
     vendor_ids={v[0] for v in get_manageable_vendors_for_ca(ca)}
     if vendor_id not in vendor_ids:
         return jsonify({"success":False,"error":"Vendor not found."})
-    hsn=get_hsn(hsn_code)
-    if hsn[0] != hsn_code:
-        return jsonify({"success":False,"error":"HSN code not found in master."})
     try:
+        if not hsn_exists(hsn_code):
+            half_rate=round(gst_rate / 2, 2)
+            save_hsn_code(hsn_code, hsn_description, half_rate, half_rate)
         save_vendor_product(vendor_id,name,hsn_code,unit=unit,aliases=aliases)
         return jsonify({"success":True})
     except Exception as e:
@@ -2731,11 +2767,45 @@ def export_purchases(ca):
     buf=BytesIO(); wb.save(buf); buf.seek(0)
     return send_file(buf,as_attachment=True,download_name="purchases.xlsx",mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
+HSN_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet HSN Master</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>:root{--navy:#0f2044;--gold:#c9a84c;--cream:#f8f5f0;--white:#fff;--muted:#6b7280;--border:#e5e0d8}*{margin:0;padding:0;box-sizing:border-box}body{font-family:'DM Sans',sans-serif;background:var(--cream);color:#1a1a2e}header{background:var(--navy);padding:16px 32px;display:flex;align-items:center;justify-content:space-between}.logo{font-family:'Playfair Display',serif;color:#fff;font-size:20px}.logo span{color:var(--gold)}.btn{padding:9px 20px;border-radius:4px;font-size:13px;font-weight:500;cursor:pointer;border:none;font-family:'DM Sans',sans-serif;text-decoration:none;display:inline-block}.btn-gold{background:var(--gold);color:var(--navy)}.btn-ghost{background:transparent;color:rgba(255,255,255,.7);border:1px solid rgba(255,255,255,.25)}.main{padding:28px 32px;max-width:1180px;margin:0 auto}.card{background:#fff;border:1px solid var(--border);border-radius:8px;padding:24px 28px;margin-bottom:24px}.grid{display:grid;grid-template-columns:1fr 2fr 120px 120px;gap:14px}.fgrp{display:flex;flex-direction:column;gap:5px}label{font-size:12px;color:var(--muted);font-weight:500;text-transform:uppercase;letter-spacing:.05em}input,textarea{padding:9px 12px;border:1px solid var(--border);border-radius:4px;font-size:14px;font-family:'DM Sans',sans-serif;background:var(--cream)}textarea{min-height:110px;resize:vertical}.actions{margin-top:18px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.ok{color:#16a34a;font-size:13px;display:none}.er{color:#dc2626;font-size:13px;display:none}.hint{font-size:12px;color:var(--muted);margin-top:8px}table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--border);border-radius:8px;overflow:hidden}thead{background:var(--navy)}th{padding:11px 14px;text-align:left;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.8)}td{padding:11px 14px;font-size:13px;border-bottom:1px solid var(--border)}code{font-family:Consolas,monospace;color:var(--navy)}</style></head>
+<body><header><div class="logo">Bill<span>Zet</span></div><div style="display:flex;gap:10px"><a href="/" class="btn btn-ghost">Dashboard</a><a href="/vendors" class="btn btn-ghost">Vendors</a><a href="/products" class="btn btn-ghost">Products</a><a href="/chat" class="btn btn-gold">Vendor Chat</a></div></header>
+<div class="main">
+<div class="card"><div style="font-size:14px;font-weight:600;color:#0f2044;margin-bottom:16px;text-transform:uppercase;letter-spacing:.05em">Add / Update HSN Code</div>
+<div class="grid">
+<div class="fgrp"><label>HSN Code *</label><input id="hc" placeholder="e.g. 39279090"></div>
+<div class="fgrp"><label>Description *</label><input id="hd" placeholder="e.g. Plastic articles"></div>
+<div class="fgrp"><label>CGST %</label><input id="hcg" type="number" step="0.01" min="0" value="9"></div>
+<div class="fgrp"><label>SGST %</label><input id="hsg" type="number" step="0.01" min="0" value="9"></div>
+</div>
+<div class="actions"><button class="btn btn-gold" onclick="saveHsn()">Save HSN</button><span class="ok" id="ok">Saved!</span><span class="er" id="er"></span></div>
+</div>
+<div class="card"><div style="font-size:14px;font-weight:600;color:#0f2044;margin-bottom:12px;text-transform:uppercase;letter-spacing:.05em">Bulk Import</div>
+<textarea id="bulk" placeholder="One HSN per line:&#10;39279090, Plastic articles, 9, 9&#10;998399, Other professional services, 9, 9"></textarea>
+<div class="actions"><button class="btn btn-gold" onclick="importHsn()">Import HSN Codes</button><span class="ok" id="bok">Imported!</span><span class="er" id="ber"></span></div>
+<div class="hint">Format: HSN, Description, CGST %, SGST %. Existing HSN rows will be updated.</div>
+</div>
+<table><thead><tr><th>HSN</th><th>Description</th><th>CGST %</th><th>SGST %</th><th>Total GST %</th></tr></thead><tbody>{% for r in rows %}<tr><td><code>{{ r[0] }}</code></td><td>{{ r[1] }}</td><td>{{ r[2] }}</td><td>{{ r[3] }}</td><td><b>{{ r[2] + r[3] }}</b></td></tr>{% endfor %}</tbody></table>
+</div>
+<script>
+async function saveHsn(){
+  const payload={hsn_code:document.getElementById('hc').value.trim(),description:document.getElementById('hd').value.trim(),cgst_rate:document.getElementById('hcg').value,sgst_rate:document.getElementById('hsg').value};
+  const ok=document.getElementById('ok'),er=document.getElementById('er');ok.style.display='none';er.style.display='none';
+  const r=await fetch('/api/hsn/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  const d=await r.json(); if(d.success){ok.style.display='inline';setTimeout(()=>location.reload(),700);}else{er.textContent=d.error||'Error.';er.style.display='inline';}
+}
+async function importHsn(){
+  const ok=document.getElementById('bok'),er=document.getElementById('ber');ok.style.display='none';er.style.display='none';
+  const r=await fetch('/api/hsn/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:document.getElementById('bulk').value})});
+  const d=await r.json(); if(d.success){ok.textContent='Imported '+d.count+' HSN code(s).';ok.style.display='inline';setTimeout(()=>location.reload(),900);}else{er.textContent=d.error||'Error.';er.style.display='inline';}
+}
+</script></body></html>"""
+
 @app.route("/hsn")
-def hsn_page():
-    rows=get_all_hsn(); html="<h2 style='font-family:sans-serif;padding:20px 32px;color:#0f2044'>HSN Codes</h2><table border=1 cellpadding=10 style='font-family:sans-serif;border-collapse:collapse;margin:0 32px'><tr style='background:#0f2044;color:white'><th>HSN</th><th>Description</th><th>CGST%</th><th>SGST%</th><th>Total%</th></tr>"
-    for r in rows: html+=f"<tr><td><code>{r[0]}</code></td><td>{r[1]}</td><td>{r[2]}</td><td>{r[3]}</td><td><b>{r[2]+r[3]:.0f}%</b></td></tr>"
-    return html+"</table>"
+@ca_required
+def hsn_page(ca):
+    return render_template_string(HSN_HTML, rows=get_all_hsn())
 
 CHAT_HTML="""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>BillZet</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500&display=swap" rel="stylesheet">
