@@ -1,5 +1,5 @@
 ﻿"""
-BILLZET v3 â€” Multi-Vendor + Login + Admin Control
+BILLZET v3 - Multi-Vendor + Login + Admin Control
 =================================================
 SETUP:  pip install flask twilio reportlab openpyxl requests
 RUN:    python billzet.py
@@ -2124,7 +2124,7 @@ def login():
 <body><div class="card"><div class="logo">Bill<span>Zet</span></div><div class="sub">CA Dashboard Login</div>
 {% if expired %}<div class="warn">Access expired. Please contact support.</div>{% endif %}
 {% if err %}<div class="err">{{ err }}</div>{% endif %}
-<form method="POST"><label>Username</label><input name="username" required autofocus><label>Password</label><input type="password" name="password" required><button class="btn">Login â†’</button></form>
+<form method="POST"><label>Username</label><input name="username" required autofocus><label>Password</label><input type="password" name="password" required><button class="btn">Login</button></form>
 </div></body></html>""",err=err,expired=expired)
 
 @app.route("/logout")
@@ -2203,7 +2203,7 @@ ADMIN_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet Ad
 <tbody>{% for ca in cas %}<tr>
 <td>{{ loop.index }}</td><td><b>{{ ca[3] }}</b></td><td><code>{{ ca[1] }}</code></td><td>{{ ca[4] }}</td>
 <td>{% if ca[5]==1 %}{% if ca[6] and ca[6]<today %}<span class="expired-badge">Expired</span>{% else %}<span class="active-badge">Active</span>{% endif %}{% else %}<span class="inactive-badge">Blocked</span>{% endif %}</td>
-<td>{{ ca[6] or 'â€”' }}</td><td>{{ bill_counts.get(ca[0],0) }}</td>
+<td>{{ ca[6] or '-' }}</td><td>{{ bill_counts.get(ca[0],0) }}</td>
 <td style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
 {% if ca[5]==1 %}<form method="POST" action="/admin/toggle"><input type="hidden" name="ca_id" value="{{ ca[0] }}"><input type="hidden" name="active" value="0"><button type="submit" class="btn btn-red">Block</button></form>
 {% else %}<form method="POST" action="/admin/toggle"><input type="hidden" name="ca_id" value="{{ ca[0] }}"><input type="hidden" name="active" value="1"><button type="submit" class="btn btn-green">Unblock</button></form>{% endif %}
@@ -2223,8 +2223,8 @@ ADMIN_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet Ad
 <td><b>{{ v.name }}</b><div style="font-size:11px;color:#6b7280;margin-top:3px">{{ v.gstin }}</div></td>
 <td>{{ v.channel }}</td>
 <td><code>{{ v.sender }}</code></td>
-<td>{{ v.vendor_phone or "â€”" }}</td>
-<td>{{ v.ca_phone or "â€”" }}</td>
+<td>{{ v.vendor_phone or "-" }}</td>
+<td>{{ v.ca_phone or "-" }}</td>
 <td>{% if v.ca_id %}<b>{{ v.linked_ca_name }}</b><div style="font-size:11px;color:#6b7280;margin-top:3px">{{ v.linked_ca_phone }}</div>{% else %}<span class="inactive-badge">Unlinked</span>{% endif %}</td>
 <td>Total: {{ v.total_bills }}<div style="font-size:11px;color:#6b7280;margin-top:3px">Dashboard-linked: {{ v.linked_bills }}</div></td>
 <td>{% if v.ca_id and v.total_bills == v.linked_bills %}<span class="active-badge">Healthy</span>{% elif v.ca_id %}<span class="expired-badge">Partial link</span>{% else %}<span class="inactive-badge">Needs CA link</span>{% endif %}</td>
@@ -2907,7 +2907,7 @@ def chat_ui(): return render_template_string(CHAT_HTML)
 
 if __name__=="__main__":
     print("\n"+"="*55)
-    print("  BILLZET v3 â€” Login + Admin + Multi-CA")
+    print("  BILLZET v3 - Login + Admin + Multi-CA")
     print("="*55)
     print("  Admin     : http://127.0.0.1:5000/admin")
     print("  CA Login  : http://127.0.0.1:5000/login")
