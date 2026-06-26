@@ -1,5 +1,5 @@
-"""
-BILLZET v3 — Multi-Vendor + Login + Admin Control
+﻿"""
+BILLZET v3 â€” Multi-Vendor + Login + Admin Control
 =================================================
 SETUP:  pip install flask twilio reportlab openpyxl requests
 RUN:    python billzet.py
@@ -41,7 +41,7 @@ try:
 except ImportError:
     TWILIO_OK = False
 
-# ── CONFIG ──
+# â”€â”€ CONFIG â”€â”€
 TWILIO_SID     = os.getenv("BILLZET_TWILIO_SID", os.getenv("BILLFLOW_TWILIO_SID", "YOUR_TWILIO_SID"))
 TWILIO_TOKEN   = os.getenv("BILLZET_TWILIO_TOKEN", os.getenv("BILLFLOW_TWILIO_TOKEN", "YOUR_TWILIO_TOKEN"))
 TWILIO_NUM     = os.getenv("BILLZET_TWILIO_NUM", os.getenv("BILLFLOW_TWILIO_NUM", "whatsapp:+14155238886"))
@@ -88,9 +88,9 @@ def financial_year_for(invoice_date=None):
     start_year = dt.year if dt.month >= 4 else dt.year - 1
     return f"{start_year}-{str((start_year + 1) % 100).zfill(2)}"
 
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 # DATABASE
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 def init_db():
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -150,7 +150,7 @@ def init_db():
 
 def db_connect(): return sqlite3.connect(DB_FILE)
 
-# ── CA helpers ──
+# â”€â”€ CA helpers â”€â”€
 def get_ca_by_username(u):
     with db_connect() as c: return c.execute("SELECT * FROM ca_accounts WHERE username=?",(u,)).fetchone()
 def get_ca_by_id(i):
@@ -181,7 +181,7 @@ def is_ca_active(ca):
 def get_bill_count_for_ca(ca_id):
     with db_connect() as c: return c.execute("SELECT COUNT(*) FROM bills WHERE ca_id=?",(ca_id,)).fetchone()[0]
 
-# ── Session helpers ──
+# â”€â”€ Session helpers â”€â”€
 def create_session(ca_id):
     t=make_token()
     with db_connect() as c: c.execute("INSERT INTO sessions(token,ca_id) VALUES(?,?)",(t,ca_id))
@@ -193,7 +193,7 @@ def get_session_ca(token):
 def delete_session(token):
     with db_connect() as c: c.execute("DELETE FROM sessions WHERE token=?",(token,))
 
-# ── Bill helpers ──
+# â”€â”€ Bill helpers â”€â”€
 def get_next_invoice_no(vendor_id, invoice_date=None):
     vendor_key = vendor_id or 0
     fy = financial_year_for(invoice_date)
@@ -607,7 +607,7 @@ def reconcile_purchases(purchase_rows):
         r["recon_status"] = ", ".join(statuses)
     return records
 
-# ── Buyer helpers ──
+# â”€â”€ Buyer helpers â”€â”€
 def get_buyer(name,vendor_id=None):
     with db_connect() as c:
         if vendor_id is not None:
@@ -636,7 +636,7 @@ def save_buyer(name,gstin,vendor_id=None,phone="",billing_address="",shipping_ad
                       (clean_name,clean_gstin,phone.strip(),None,billing_address.strip(),shipping_address.strip(),state.strip(),state_code.strip()))
         return cur.lastrowid
 
-# ── HSN helpers ──
+# â”€â”€ HSN helpers â”€â”€
 def clean_hsn_code(value):
     code = re.sub(r"\D", "", value or "")
     return code if 4 <= len(code) <= 8 else ""
@@ -782,7 +782,7 @@ def amount_in_words(amount):
         text += f" and {indian_words(paise)} Paise"
     return text + " Only"
 
-# ── Pending helpers ──
+# â”€â”€ Pending helpers â”€â”€
 BUYER_FLOW_FIELDS = ["details"]
 
 def clean_gstin(value):
@@ -938,7 +938,7 @@ def delete_pending(pid):
 def delete_pending_for_sender(sender):
     with db_connect() as c: c.execute("DELETE FROM pending WHERE sender=?",(sender,))
 
-# ── Vendor helpers ──
+# â”€â”€ Vendor helpers â”€â”€
 def get_vendor(sender):
     with db_connect() as c: return c.execute("SELECT * FROM vendors WHERE sender=?",(sender,)).fetchone()
 def save_vendor(sender,name,gstin,phone,ca_phone,ca_id=None,address="Raipur (C.G.)",email="",state="",state_code="",bank_name="",bank_account_no="",bank_ifsc="",terms_text=""):
@@ -1017,9 +1017,9 @@ def can_manage_vendor(ca, vendor_row):
     vendor_ca_phone = re.sub(r"\D", "", vendor_row[6] or "")[-10:]
     return bool(ca_phone and vendor_ca_phone == ca_phone)
 
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 # REGISTRATION
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 REGISTERING={}
 def handle_registration(sender,message):
     msg=message.strip()
@@ -1052,9 +1052,9 @@ def handle_registration(sender,message):
         return f"Registration complete.\n\nFirm: {d['name']}\nGSTIN: {d['gstin']}\nCA: +91{ca_phone}\n\nSend bills in this format:\n\n{MULTI_ITEM_EXAMPLE}\n\nSend 'template' for sample format. Send 'register' to restart registration."
     return "Something went wrong. Send 'register' to start again."
 
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 # PARSER
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 def parse_message(message, vendor=None):
     today=datetime.now().strftime("%d.%m.%y"); msg=message.strip().lower()
     numbers=re.findall(r"\d+(?:\.\d+)?",msg)
@@ -1083,9 +1083,9 @@ def parse_message(message, vendor=None):
     item_name = product[2] if product else item
     return {"buyer_name":buyer_name,"item":item_name,"hsn_code":hsn_code,"qty":qty,"rate":rate,"date":date_str,"unit":unit}
 
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 # CALCULATOR
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 def calculate(parsed,buyer_gstin,invoice_no,vendor=None,buyer=None):
     hsn_row=get_hsn(parsed["hsn_code"])
     base_cgst_rate=hsn_row[2]
@@ -1149,9 +1149,9 @@ def calculate(parsed,buyer_gstin,invoice_no,vendor=None,buyer=None):
         "reverse_charge":"No"
     }
 
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 # PDF GENERATOR
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 def make_pdf(bill,vendor):
     if not PDF_OK: return ""
     v_name=vendor[2] if vendor else "Unknown Vendor"
@@ -1252,15 +1252,15 @@ def make_pdf(bill,vendor):
     doc.build(story)
     return path
 
-# ── WhatsApp sender ──
+# â”€â”€ WhatsApp sender â”€â”€
 def send_wa(to,body):
     if not TWILIO_OK or TWILIO_SID=="YOUR_TWILIO_SID":
         print(f"[WA -> {to}]\n{body}\n"); return
     TwilioClient(TWILIO_SID,TWILIO_TOKEN).messages.create(body=body,from_=TWILIO_NUM,to=to)
 
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 # BILLING LOGIC
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 def process(sender,message):
     message=message.strip()
     lower_message = message.lower()
@@ -1338,9 +1338,9 @@ def _build_bill(parsed,gstin,sender,vendor):
     ca_note = "Bill forwarded to CA." if ca_forwarded else "CA account is not linked, so this bill may not appear on the CA dashboard.\nUpdate the correct CA mobile number in vendor registration or vendor master."
     return (f"Bill ready!\nInvoice: {bill['invoice_no']}\nBuyer: {bill['buyer_name']}\nItem: {bill['item']} | HSN: {bill['hsn_code']}\nAmount: Rs{bill['taxable_value']:,.2f}\n{gst_label}: Rs{gst_total:,.2f}\nTotal: Rs{bill['invoice_value']:,.2f}\n\n{ca_note}\n\nPDF Download - send to client:\n{pdf_url}")
 
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 # FLASK
-# ════════════════════════════════════════════
+# â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
 
 # --- MULTI ITEM OVERRIDES START ---
 BILL_COLUMN_INDEX = None
@@ -2102,7 +2102,7 @@ def ca_required(f):
         return f(*args,ca=ca,**kwargs)
     return decorated
 
-# ── LOGIN ──
+# â”€â”€ LOGIN â”€â”€
 @app.route("/login",methods=["GET","POST"])
 def login():
     expired=request.args.get("expired","")
@@ -2124,7 +2124,7 @@ def login():
 <body><div class="card"><div class="logo">Bill<span>Zet</span></div><div class="sub">CA Dashboard Login</div>
 {% if expired %}<div class="warn">Access expired. Please contact support.</div>{% endif %}
 {% if err %}<div class="err">{{ err }}</div>{% endif %}
-<form method="POST"><label>Username</label><input name="username" required autofocus><label>Password</label><input type="password" name="password" required><button class="btn">Login →</button></form>
+<form method="POST"><label>Username</label><input name="username" required autofocus><label>Password</label><input type="password" name="password" required><button class="btn">Login â†’</button></form>
 </div></body></html>""",err=err,expired=expired)
 
 @app.route("/logout")
@@ -2132,7 +2132,7 @@ def logout():
     delete_session(session.get("ca_token","")); session.clear()
     return redirect("/login")
 
-# ── ADMIN ──
+# â”€â”€ ADMIN â”€â”€
 ADMIN_LOGIN_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BillZet Admin Login</title>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=DM+Sans:wght@400;500&display=swap" rel="stylesheet">
 <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'DM Sans',sans-serif;background:#0f2044;min-height:100vh;display:flex;align-items:center;justify-content:center}.card{background:#fff;border-radius:12px;padding:44px 40px;width:100%;max-width:420px;box-shadow:0 20px 60px rgba(0,0,0,.3)}.logo{font-family:'Playfair Display',serif;font-size:32px;color:#0f2044;text-align:center;margin-bottom:6px}.logo span{color:#c9a84c}.sub{font-size:13px;color:#6b7280;text-align:center;margin-bottom:32px}.err{background:#fee2e2;color:#991b1b;padding:10px 14px;border-radius:6px;font-size:13px;margin-bottom:16px}label{font-size:12px;font-weight:500;color:#374151;text-transform:uppercase;letter-spacing:.05em;display:block;margin-bottom:5px}input{width:100%;padding:11px 14px;border:1px solid #e5e0d8;border-radius:6px;font-size:14px;font-family:'DM Sans',sans-serif;background:#f8f5f0;margin-bottom:18px}.btn{width:100%;padding:12px;background:#c9a84c;color:#0f2044;border:none;border-radius:6px;font-size:15px;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif}.help{display:block;text-align:center;margin-top:12px;font-size:12px;color:#1d4ed8;text-decoration:none}.info{background:#eff6ff;color:#1d4ed8;padding:10px 14px;border-radius:6px;font-size:12px;margin-top:14px;line-height:1.5}</style></head>
@@ -2203,7 +2203,7 @@ ADMIN_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet Ad
 <tbody>{% for ca in cas %}<tr>
 <td>{{ loop.index }}</td><td><b>{{ ca[3] }}</b></td><td><code>{{ ca[1] }}</code></td><td>{{ ca[4] }}</td>
 <td>{% if ca[5]==1 %}{% if ca[6] and ca[6]<today %}<span class="expired-badge">Expired</span>{% else %}<span class="active-badge">Active</span>{% endif %}{% else %}<span class="inactive-badge">Blocked</span>{% endif %}</td>
-<td>{{ ca[6] or '—' }}</td><td>{{ bill_counts.get(ca[0],0) }}</td>
+<td>{{ ca[6] or 'â€”' }}</td><td>{{ bill_counts.get(ca[0],0) }}</td>
 <td style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
 {% if ca[5]==1 %}<form method="POST" action="/admin/toggle"><input type="hidden" name="ca_id" value="{{ ca[0] }}"><input type="hidden" name="active" value="0"><button type="submit" class="btn btn-red">Block</button></form>
 {% else %}<form method="POST" action="/admin/toggle"><input type="hidden" name="ca_id" value="{{ ca[0] }}"><input type="hidden" name="active" value="1"><button type="submit" class="btn btn-green">Unblock</button></form>{% endif %}
@@ -2223,8 +2223,8 @@ ADMIN_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet Ad
 <td><b>{{ v.name }}</b><div style="font-size:11px;color:#6b7280;margin-top:3px">{{ v.gstin }}</div></td>
 <td>{{ v.channel }}</td>
 <td><code>{{ v.sender }}</code></td>
-<td>{{ v.vendor_phone or "—" }}</td>
-<td>{{ v.ca_phone or "—" }}</td>
+<td>{{ v.vendor_phone or "â€”" }}</td>
+<td>{{ v.ca_phone or "â€”" }}</td>
 <td>{% if v.ca_id %}<b>{{ v.linked_ca_name }}</b><div style="font-size:11px;color:#6b7280;margin-top:3px">{{ v.linked_ca_phone }}</div>{% else %}<span class="inactive-badge">Unlinked</span>{% endif %}</td>
 <td>Total: {{ v.total_bills }}<div style="font-size:11px;color:#6b7280;margin-top:3px">Dashboard-linked: {{ v.linked_bills }}</div></td>
 <td>{% if v.ca_id and v.total_bills == v.linked_bills %}<span class="active-badge">Healthy</span>{% elif v.ca_id %}<span class="expired-badge">Partial link</span>{% else %}<span class="inactive-badge">Needs CA link</span>{% endif %}</td>
@@ -2281,7 +2281,7 @@ def admin_delete_vendor():
     vendor_name = (vendor[2] or "Vendor").replace(" ", "+")
     return redirect(f"/admin?msg=Vendor+deleted:+{vendor_name}")
 
-# ── WhatsApp ──
+# â”€â”€ WhatsApp â”€â”€
 @app.route("/whatsapp",methods=["POST"])
 def whatsapp():
     msg=request.form.get("Body","").strip(); sender=request.form.get("From","")
@@ -2296,7 +2296,7 @@ def test():
     data=request.json or {}
     return jsonify({"reply":process(data.get("sender","test"),data.get("message",""))})
 
-# ── Vendor PDF (token-based, no login needed) ──
+# â”€â”€ Vendor PDF (token-based, no login needed) â”€â”€
 @app.route("/bill/<token>")
 def vendor_bill(token):
     bill=get_bill_by_token(token)
@@ -2307,7 +2307,7 @@ def vendor_bill(token):
         return send_file(pdf_path,as_attachment=False,download_name=f"{bill[1]}.pdf")
     return "PDF not available.",404
 
-# ── Protected dashboard ──
+# â”€â”€ Protected dashboard â”€â”€
 DASHBOARD_HTML="""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BillZet</title>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
 <style>:root{--navy:#0f2044;--gold:#c9a84c;--cream:#f8f5f0;--white:#fff;--text:#1a1a2e;--muted:#6b7280;--border:#e5e0d8}*{margin:0;padding:0;box-sizing:border-box}body{font-family:'DM Sans',sans-serif;background:var(--cream);color:var(--text)}header{background:var(--navy);padding:16px 32px;display:flex;align-items:center;justify-content:space-between}.logo{font-family:'Playfair Display',serif;color:#fff;font-size:20px}.logo span{color:var(--gold)}.ca-name{font-size:13px;color:rgba(255,255,255,.6);margin-left:12px}.btn{padding:9px 20px;border-radius:4px;font-size:13px;font-weight:500;cursor:pointer;border:none;font-family:'DM Sans',sans-serif;text-decoration:none;display:inline-block}.btn-gold{background:var(--gold);color:var(--navy)}.btn-ghost{background:transparent;color:rgba(255,255,255,.7);border:1px solid rgba(255,255,255,.25)}.btn-red{background:#dc2626;color:#fff;font-size:12px;padding:7px 14px}.main{padding:28px 32px;max-width:1400px;margin:0 auto}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:24px}.card{background:var(--white);border:1px solid var(--border);border-radius:8px;padding:20px 24px}.clabel{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:8px}.cvalue{font-size:26px;font-weight:500;color:var(--navy)}.csub{font-size:12px;color:var(--muted);margin-top:4px}.filters{background:var(--white);border:1px solid var(--border);border-radius:8px;padding:14px 20px;margin-bottom:18px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}.filters input,.filters select{padding:8px 12px;border:1px solid var(--border);border-radius:4px;font-size:13px;font-family:'DM Sans',sans-serif;background:var(--cream)}table{width:100%;border-collapse:collapse;background:var(--white);border-radius:8px;overflow:hidden;border:1px solid var(--border)}thead{background:var(--navy)}th{padding:11px 14px;text-align:left;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.8)}tbody tr{border-bottom:1px solid var(--border)}tbody tr:hover{background:#faf8f4}td{padding:11px 14px;font-size:13px}.inv{font-size:11px;color:var(--gold);font-weight:600}.gstin{font-size:11px;color:var(--muted);font-family:monospace}.amt{font-weight:500;color:var(--navy)}tfoot td{font-weight:700;border-top:2px solid var(--navy);background:#f0f4f0;padding:11px 14px}.hsn{background:#f0f4f0;border-radius:3px;padding:2px 6px;font-size:11px;font-family:monospace}.vtag{background:#e8f0fe;color:#1a3a7c;border-radius:3px;padding:2px 7px;font-size:11px;font-weight:500}</style></head>
@@ -2360,7 +2360,7 @@ def dashboard(ca):
     months=sorted(set(b[2][3:] for b in bills if b[2] and len(b[2])>=5),reverse=True)
     return render_template_string(DASHBOARD_HTML,bills=bills,total_bills=len(bills),total_vendors=len(vendors),ca_name=ca[3],total_amt=total_amt,total_cgst=total_cgst,total_sgst=total_sgst,total_gst=total_cgst+total_sgst+total_igst,total_inv=total_inv,months=months)
 
-# ── Vendors page ──
+# â”€â”€ Vendors page â”€â”€
 VENDORS_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet Vendors</title>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
 <style>:root{--navy:#0f2044;--gold:#c9a84c;--cream:#f8f5f0;--white:#fff;--muted:#6b7280;--border:#e5e0d8}*{margin:0;padding:0;box-sizing:border-box}body{font-family:'DM Sans',sans-serif;background:var(--cream)}header{background:var(--navy);padding:16px 32px;display:flex;align-items:center;justify-content:space-between}.logo{font-family:'Playfair Display',serif;color:#fff;font-size:20px}.logo span{color:var(--gold)}.btn{padding:9px 20px;border-radius:4px;font-size:13px;font-weight:500;cursor:pointer;border:none;font-family:'DM Sans',sans-serif;text-decoration:none;display:inline-block}.btn-gold{background:var(--gold);color:var(--navy)}.btn-ghost{background:transparent;color:rgba(255,255,255,.7);border:1px solid rgba(255,255,255,.25)}.main{padding:28px 32px;max-width:1220px;margin:0 auto}h2{font-family:'Playfair Display',serif;color:var(--navy);font-size:24px;margin-bottom:20px}.fc{background:#fff;border:1px solid var(--border);border-radius:8px;padding:24px 28px;margin-bottom:28px}.fg{display:grid;grid-template-columns:1fr 1fr;gap:14px}.fgrp{display:flex;flex-direction:column;gap:5px}label{font-size:12px;color:var(--muted);font-weight:500;text-transform:uppercase;letter-spacing:.05em}input,textarea,select{padding:9px 12px;border:1px solid var(--border);border-radius:4px;font-size:14px;font-family:'DM Sans',sans-serif;background:var(--cream)}textarea{min-height:92px;resize:vertical}input:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}.hint{font-size:11px;color:var(--muted);margin-top:2px}.fa{margin-top:18px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}.bs{background:var(--gold);color:var(--navy);padding:10px 28px;border-radius:4px;font-size:14px;font-weight:500;cursor:pointer;border:none;font-family:'DM Sans',sans-serif}.ok{color:#16a34a;font-size:13px;display:none}.er{color:#dc2626;font-size:13px;display:none}.panel{display:none;border:1px solid var(--border);background:#fffdf8;border-radius:8px;padding:18px 20px;margin:0 0 20px 0}.panel.open{display:block}table{width:100%;border-collapse:collapse;background:#fff;border-radius:8px;overflow:hidden;border:1px solid var(--border)}thead{background:var(--navy)}th{padding:11px 14px;text-align:left;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:rgba(255,255,255,.8)}tbody tr{border-bottom:1px solid var(--border)}td{padding:11px 14px;font-size:13px;vertical-align:top}.gstin{font-size:11px;font-family:monospace;color:var(--muted)}.del,.editBtn{background:transparent;padding:4px 10px;border-radius:4px;font-size:11px;cursor:pointer;font-family:'DM Sans',sans-serif}.del{border:1px solid #fca5a5;color:#dc2626}.editBtn{border:1px solid #93c5fd;color:#1d4ed8;margin-right:6px}.ab{background:#dcfce7;color:#16a34a;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:500}.warn{background:#fef3c7;color:#92400e;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:500}.actions{white-space:nowrap}.caTag{font-size:11px;color:var(--muted)}.sub{font-size:11px;color:var(--muted);margin-top:3px}</style></head>
@@ -2807,6 +2807,45 @@ async function importHsn(){
 def hsn_page(ca):
     return render_template_string(HSN_HTML, rows=get_all_hsn())
 
+@app.route("/api/hsn/add", methods=["POST"])
+@ca_required
+def api_hsn_add(ca):
+    data = request.json or {}
+    try:
+        code = save_hsn_code(
+            data.get("hsn_code", ""),
+            data.get("description", ""),
+            data.get("cgst_rate", 9),
+            data.get("sgst_rate", 9),
+        )
+        return jsonify({"success": True, "hsn_code": code})
+    except Exception as e:
+        return jsonify({"success": False, "error": str(e)})
+
+@app.route("/api/hsn/import", methods=["POST"])
+@ca_required
+def api_hsn_import(ca):
+    text = (request.json or {}).get("text", "")
+    count = 0
+    errors = []
+    for line_no, raw_line in enumerate(text.splitlines(), 1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) < 2:
+            errors.append(f"Line {line_no}: use HSN, Description, CGST, SGST")
+            continue
+        try:
+            cgst = parts[2] if len(parts) > 2 and parts[2] else 9
+            sgst = parts[3] if len(parts) > 3 and parts[3] else 9
+            save_hsn_code(parts[0], parts[1], cgst, sgst)
+            count += 1
+        except Exception as e:
+            errors.append(f"Line {line_no}: {e}")
+    if errors:
+        return jsonify({"success": False, "error": "; ".join(errors[:3])})
+    return jsonify({"success": True, "count": count})
 CHAT_HTML="""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><title>BillZet</title>
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500&display=swap" rel="stylesheet">
 <style>*{margin:0;padding:0;box-sizing:border-box}body{font-family:'DM Sans',sans-serif;background:#e5ddd5;height:100vh;display:flex;flex-direction:column}.wa-header{background:#075e54;padding:12px 16px;display:flex;align-items:center;gap:12px;color:white;flex-shrink:0}.wa-avatar{width:40px;height:40px;border-radius:50%;background:#25d366;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700}.wa-name{font-size:16px;font-weight:500}.wa-sub{font-size:12px;color:rgba(255,255,255,.7)}.chat-area{flex:1;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:8px}.msg{max-width:78%;padding:8px 12px;border-radius:8px;font-size:14px;line-height:1.6;word-break:break-word;white-space:pre-wrap}.msg-user{background:#dcf8c6;align-self:flex-end;border-bottom-right-radius:2px}.msg-bot{background:#fff;align-self:flex-start;border-bottom-left-radius:2px}.msg-time{font-size:10px;color:rgba(0,0,0,.4);text-align:right;margin-top:4px}.msg-bot .msg-time{text-align:left}.typing{background:#fff;border-radius:8px;padding:10px 14px;align-self:flex-start;display:none}.typing span{display:inline-block;width:8px;height:8px;background:#aaa;border-radius:50%;animation:bonce .8s infinite;margin:0 2px}.typing span:nth-child(2){animation-delay:.15s}.typing span:nth-child(3){animation-delay:.3s}@keyframes bonce{0%,60%,100%{transform:translateY(0)}30%{transform:translateY(-6px)}}.input-area{background:#f0f0f0;padding:8px 12px;display:flex;gap:8px;align-items:center;flex-shrink:0}.msg-input{flex:1;background:#fff;border:none;border-radius:24px;padding:10px 16px;font-size:15px;font-family:'DM Sans',sans-serif;outline:none;resize:none;max-height:100px;overflow-y:auto}.send-btn{width:44px;height:44px;border-radius:50%;background:#075e54;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0}.send-btn svg{fill:white;width:22px;height:22px}.bill-card{background:#f0fff4;border:1px solid #c3e6cb;border-radius:6px;padding:10px 12px;margin-top:4px;font-size:13px}.bill-title{font-weight:600;color:#075e54;margin-bottom:6px;font-size:14px}.bill-row{display:flex;justify-content:space-between;margin:3px 0;color:#333}.bill-total{border-top:1px solid #c3e6cb;margin-top:6px;padding-top:6px;font-weight:700;display:flex;justify-content:space-between}.pdf-btn{display:block;margin-top:10px;background:#075e54;color:#fff;padding:9px 16px;border-radius:6px;font-size:13px;font-weight:600;text-align:center;text-decoration:none}</style></head>
@@ -2868,7 +2907,7 @@ def chat_ui(): return render_template_string(CHAT_HTML)
 
 if __name__=="__main__":
     print("\n"+"="*55)
-    print("  BILLZET v3 — Login + Admin + Multi-CA")
+    print("  BILLZET v3 â€” Login + Admin + Multi-CA")
     print("="*55)
     print("  Admin     : http://127.0.0.1:5000/admin")
     print("  CA Login  : http://127.0.0.1:5000/login")
@@ -2883,3 +2922,4 @@ if __name__=="__main__":
     print("  4. CA opens /login and signs in")
     print("="*55+"\n")
     app.run(debug=False, threaded=True, host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
+
