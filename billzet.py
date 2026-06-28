@@ -1984,7 +1984,7 @@ def compugst_export_rows(records):
             }
             if record_is_registered(record):
                 b2b_rows.append({
-                    "GSTIN/UIN of Recipient": record.get("buyer_gstin", ""),
+                    "GSTIN/UIN": record.get("buyer_gstin", ""),
                     "Receiver Name": record.get("buyer_name", ""),
                     **row_common,
                 })
@@ -2490,7 +2490,7 @@ PRODUCTS_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet
 </div>
 <div style="margin-top:18px;display:flex;gap:10px;align-items:center"><button class="btn btn-gold" onclick="addP()">Save Product</button><span class="ok" id="ok">Saved!</span><span class="er" id="er"></span></div>
 </div>
-<table><thead><tr><th>Vendor</th><th>Product</th><th>Aliases</th><th>Unit</th><th>HSN</th><th>GST</th><th>Action</th></tr></thead><tbody id="pt">{% for p in products %}<tr id="pr-{{ p[0] }}"><td>{{ vendor_map.get(p[1], '-') }}</td><td><b>{{ p[2] }}</b></td><td>{{ p[3] or '-' }}</td><td>{{ p[4] }}</td><td><code>{{ p[5] }}</code></td><td>{{ (p[8] + p[9])|round(0)|int if p[8] is not none and p[9] is not none else '-' }}%</td><td><button class="del" onclick="delP({{ p[0] }})">Remove</button></td></tr>{% endfor %}</tbody></table>
+<table><thead><tr><th>Vendor</th><th>Product</th><th>Aliases</th><th>Unit</th><th>HSN</th><th>GST</th><th>Action</th></tr></thead><tbody id="pt">{% for p in products %}<tr id="pr-{{ p[0] }}"><td>{{ vendor_map.get(p[1], '-') }}</td><td><b>{{ p[2] }}</b></td><td>{{ p[3] or '-' }}</td><td>{{ p[4] }}</td><td><code>{{ p[5] }}</code></td><td>{{ (p[9] + p[10])|round(0)|int if p[9] is not none and p[10] is not none else '-' }}%</td><td><button class="del" onclick="delP({{ p[0] }})">Remove</button></td></tr>{% endfor %}</tbody></table>
 </div>
 <script>
 async function addP(){
