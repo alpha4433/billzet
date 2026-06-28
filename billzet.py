@@ -2490,7 +2490,7 @@ PRODUCTS_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet
 </div>
 <div style="margin-top:18px;display:flex;gap:10px;align-items:center"><button class="btn btn-gold" onclick="addP()">Save Product</button><span class="ok" id="ok">Saved!</span><span class="er" id="er"></span></div>
 </div>
-<table><thead><tr><th>Vendor</th><th>Product</th><th>Aliases</th><th>Unit</th><th>HSN</th><th>GST</th><th>Action</th></tr></thead><tbody id="pt">{% for p in products %}<tr id="pr-{{ p[0] }}"><td>{{ vendor_map.get(p[1], '-') }}</td><td><b>{{ p[2] }}</b></td><td>{{ p[3] or '-' }}</td><td>{{ p[4] }}</td><td><code>{{ p[5] }}</code></td><td>{{ (p[9] + p[10])|round(0)|int if p[9] is not none and p[10] is not none else '-' }}%</td><td><button class="del" onclick="delP({{ p[0] }})">Remove</button></td></tr>{% endfor %}</tbody></table>
+<table><thead><tr><th>Vendor</th><th>Product</th><th>Aliases</th><th>Unit</th><th>HSN</th><th>GST</th><th>Action</th></tr></thead><tbody id="pt">{% for p in products %}<tr id="pr-{{ p.id }}"><td>{{ p.vendor_name }}</td><td><b>{{ p.name }}</b></td><td>{{ p.aliases or '-' }}</td><td>{{ p.unit }}</td><td><code>{{ p.hsn_code }}</code></td><td>{{ p.gst_display }}</td><td><button class="del" onclick="delP({{ p.id }})">Remove</button></td></tr>{% endfor %}</tbody></table>
 </div>
 <script>
 async function addP(){
@@ -2516,11 +2516,24 @@ async function delP(id){
 @ca_required
 def products_page(ca):
     vendors=get_manageable_vendors_for_ca(ca)
+    vendor_map={v[0]:v[2] for v in vendors}
     products=[]
     for v in vendors:
-        products.extend(get_products_for_vendor(v[0]))
-    vendor_map={v[0]:v[2] for v in vendors}
-    return render_template_string(PRODUCTS_HTML,vendors=vendors,products=products,vendor_map=vendor_map)
+        for row in get_products_for_vendor(v[0]):
+            cgst = row[9] if len(row) > 9 and row[9] is not None else None
+            sgst = row[10] if len(row) > 10 and row[10] is not None else None
+            gst_display = f"{round(float(cgst) + float(sgst))}%" if cgst is not None and sgst is not None else "-"
+            products.append({
+                "id": row[0],
+                "vendor_id": row[1],
+                "vendor_name": vendor_map.get(row[1], "-"),
+                "name": row[2],
+                "aliases": row[3] or "",
+                "unit": row[4],
+                "hsn_code": row[5],
+                "gst_display": gst_display,
+            })
+    return render_template_string(PRODUCTS_HTML,vendors=vendors,products=products)
 
 PURCHASES_HTML="""<!DOCTYPE html><html><head><meta charset="UTF-8"><title>BillZet Purchases</title>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
