@@ -12,7 +12,7 @@ from io import BytesIO
 from functools import wraps
 from html import escape
 from flask import (Flask, request, render_template_string,
-                   send_file, jsonify, redirect, session)
+                   send_file, jsonify, redirect, session, has_request_context)
 import requests as http_requests
 from werkzeug.security import generate_password_hash, check_password_hash
 
@@ -61,6 +61,10 @@ def make_token(): return secrets.token_urlsafe(32)
 def public_app_base_url():
     if PUBLIC_BASE_URL:
         return PUBLIC_BASE_URL
+    if has_request_context():
+        scheme = request.headers.get("X-Forwarded-Proto", request.scheme).split(",")[0].strip()
+        host = request.headers.get("X-Forwarded-Host", request.host).split(",")[0].strip()
+        return f"{scheme}://{host}"
     return "http://127.0.0.1:5000"
 
 def verify_password(stored_hash, plain_text):
@@ -1846,7 +1850,19 @@ def make_pdf(bill, vendor):
         Paragraph(f"<b>Amount in Words</b><br/>{escape(amount_words_text)}", ls),
         totals
     ]], colWidths=[123*mm, 57*mm])
-    summary.setStyle(TableStyle([("BOX",(0,0),(-1,-1),0.6,colors.black),("INNERGRID",(0,0),(-1,-1),0.4,colors.black),("VALIGN",(0,0),(-1,-1),"TOP"),("TOPPADDING",(0,0),(-1,-1),6),("BOTTOMPADDING",(0,0),(-1,-1),6),("LEFTPADDING",(0,0),(-1,-1),6)]))
+    summary.setStyle(TableStyle([
+        ("BOX",(0,0),(-1,-1),0.6,colors.black),
+        ("INNERGRID",(0,0),(-1,-1),0.4,colors.black),
+        ("VALIGN",(0,0),(-1,-1),"TOP"),
+        ("TOPPADDING",(0,0),(0,0),6),
+        ("BOTTOMPADDING",(0,0),(0,0),6),
+        ("LEFTPADDING",(0,0),(0,0),6),
+        ("RIGHTPADDING",(0,0),(0,0),6),
+        ("TOPPADDING",(1,0),(1,0),0),
+        ("BOTTOMPADDING",(1,0),(1,0),0),
+        ("LEFTPADDING",(1,0),(1,0),0),
+        ("RIGHTPADDING",(1,0),(1,0),0),
+    ]))
     story += [summary, Spacer(1,3*mm)]
     bank_text = "-"
     if v_bank_name or v_bank_account or v_bank_ifsc:
