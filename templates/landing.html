@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="BillZet helps Indian businesses create invoices from a chat, save buyer details, and keep their CA informed.">
+  <title>BillZet | Create bills from a simple chat</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet">
+  <style>
+    :root { --ink:#13243a; --green:#146447; --green-dark:#0d5039; --soft:#edfaf1; --gold:#c8a34b; --line:#dce6df; --muted:#51606a; }
+    * { box-sizing:border-box; }
+    html { scroll-behavior:smooth; }
+    body { margin:0; color:var(--ink); background:#fff; font-family:"DM Sans",Arial,sans-serif; line-height:1.5; }
+    a { color:inherit; }
+    a:focus-visible { outline:3px solid var(--gold); outline-offset:4px; }
+    .wrap { width:min(1180px,calc(100% - 48px)); margin-inline:auto; }
+    .site-header { background:#fff; position:relative; z-index:2; }
+    .nav { min-height:64px; display:flex; align-items:center; justify-content:space-between; gap:24px; }
+    .brand { font:700 25px/1 "Playfair Display",Georgia,serif; text-decoration:none; white-space:nowrap; }
+    .brand span { color:var(--gold); }
+    .nav-links { display:flex; align-items:center; flex-wrap:wrap; gap:clamp(12px,2.3vw,32px); }
+    .nav-links a { font-size:13px; font-weight:600; text-decoration:none; white-space:nowrap; }
+    .nav-links a:hover, .footer-links a:hover { color:var(--green); }
+    .hero { min-height:min(64vh,620px); height:clamp(440px,64vh,620px); position:relative; display:flex; align-items:center; background:#d4b891 url("{{ url_for('static', filename='billzet-hero-wholesale.jpg') }}") center 48%/cover no-repeat; }
+    .hero-content { padding-block:44px; color:var(--ink); }
+    .hero h1 { max-width:610px; font:700 clamp(38px,4.2vw,58px)/1.08 "DM Sans",Arial,sans-serif; margin:0 0 16px; }
+    .hero p { max-width:560px; font:600 clamp(20px,2.2vw,27px)/1.25 "DM Sans",Arial,sans-serif; margin:0 0 28px; }
+    .hero h1 span, .hero p span { padding:0 .13em; background:rgba(255,255,255,.9); box-decoration-break:clone; -webkit-box-decoration-break:clone; }
+    .hero-actions { display:flex; gap:12px; flex-wrap:wrap; }
+    .button { min-height:46px; padding:11px 19px; border:1px solid transparent; border-radius:5px; display:inline-flex; align-items:center; justify-content:center; gap:10px; font-size:14px; font-weight:700; text-decoration:none; transition:background .15s,border-color .15s; }
+    .button-primary { background:#1b854c; color:#fff; }
+    .button-primary:hover { background:#126b3c; }
+    .button-outline { color:var(--ink); border-color:var(--ink); background:rgba(255,255,255,.45); }
+    .button-outline:hover { background:rgba(255,255,255,.72); }
+    .section { padding:72px 0 78px; scroll-margin-top:20px; }
+    .section-heading { text-align:center; margin-bottom:36px; }
+    .eyebrow { margin:0 0 11px; font-size:12px; font-weight:700; text-transform:uppercase; color:var(--ink); }
+    .eyebrow::before { content:""; display:inline-block; width:26px; height:2px; margin:0 9px 4px 0; background:var(--gold); }
+    h2 { margin:0; font:700 clamp(27px,3vw,38px)/1.18 "Playfair Display",Georgia,serif; }
+    .three { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:26px; }
+    .step, .feature { text-align:center; min-width:0; }
+    .symbol { width:56px; height:56px; margin:0 auto 18px; border-radius:50%; background:#dff7e5; color:var(--green-dark); display:grid; place-items:center; font-size:23px; font-weight:700; }
+    .step-number { font-size:16px; font-weight:700; }
+    h3 { margin:0 0 8px; font:700 21px/1.28 "Playfair Display",Georgia,serif; }
+    .step p, .feature p { max-width:280px; margin:0 auto; color:var(--muted); font-size:15px; }
+    .features { padding-top:12px; }
+    .features .three { gap:34px; }
+    .features .symbol { font-size:20px; }
+    .roadmap { background:#e9faef; padding:50px 0 58px; scroll-margin-top:20px; }
+    .roadmap .section-heading { margin-bottom:30px; }
+    .planned { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:32px; }
+    .planned-item { display:flex; align-items:flex-start; gap:18px; min-width:0; }
+    .planned-item + .planned-item { border-left:1px solid #bfd9c9; padding-left:42px; }
+    .planned-item .symbol { flex:0 0 50px; width:50px; height:50px; margin:0; background:#d5f5de; font-size:20px; }
+    .planned-item h3 { font-size:19px; }
+    .planned-item p { margin:0; color:var(--muted); font-size:14px; }
+    .tag { display:inline-block; margin-left:8px; padding:3px 9px; border-radius:3px; background:#f4dfae; font:700 11px/1.4 "DM Sans",Arial,sans-serif; vertical-align:middle; white-space:nowrap; }
+    footer { padding:28px 0; }
+    .footer-inner { display:flex; justify-content:space-between; align-items:end; gap:20px; }
+    footer p { margin:8px 0 0; color:var(--muted); font-size:13px; }
+    .footer-links { display:flex; gap:20px; flex-wrap:wrap; }
+    .footer-links a { text-decoration:none; font-size:13px; font-weight:600; }
+    @media(max-width:760px) {
+      .wrap { width:min(100% - 32px,600px); }
+      .nav { min-height:60px; align-items:flex-start; padding-block:15px; }
+      .brand { font-size:22px; }
+      .nav-links { justify-content:flex-end; gap:8px 14px; }
+      .nav-links a { font-size:11px; }
+      .hero { min-height:0; height:clamp(430px,65svh,560px); background-position:65% center; }
+      .hero h1 { font-size:clamp(34px,8vw,48px); max-width:510px; }
+      .hero p { font-size:clamp(19px,4.5vw,24px); max-width:420px; }
+      .section { padding:55px 0 60px; }
+      .three { gap:20px; }
+      h3 { font-size:18px; }
+      .step p, .feature p { font-size:13px; }
+      .planned { gap:20px; }
+      .planned-item + .planned-item { padding-left:20px; }
+    }
+    @media(max-width:560px) {
+      .nav { gap:10px; }
+      .nav-links { max-width:230px; }
+      .nav-links a:nth-child(2), .nav-links a:nth-child(3) { display:none; }
+      .hero { height:clamp(430px,65svh,540px); }
+      .hero h1, .hero p { max-width:260px; }
+      .hero-actions { gap:9px; }
+      .button { padding-inline:13px; font-size:12px; }
+      .three, .planned { grid-template-columns:1fr; }
+      .step + .step, .feature + .feature { margin-top:13px; }
+      .planned-item + .planned-item { border-left:0; border-top:1px solid #bfd9c9; padding:22px 0 0; }
+      .footer-inner { align-items:start; flex-direction:column; }
+    }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <nav class="nav wrap" aria-label="Main navigation">
+      <a class="brand" href="/" aria-label="BillZet home">Bill<span>Zet</span></a>
+      <div class="nav-links">
+        <a href="#how-it-works">How it works</a>
+        <a href="#features">What it does</a>
+        <a href="#coming-next">Coming next</a>
+        <a href="/login">CA login</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-content wrap">
+        <h1 id="hero-title"><span>Create bills from a simple chat.</span></h1>
+        <p><span>Keep your CA in the loop.</span></p>
+        <div class="hero-actions">
+          <a class="button button-primary" href="#how-it-works">See how it works</a>
+          <a class="button button-outline" href="/chat">Open billing chat</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="how-it-works" aria-labelledby="how-title">
+      <div class="wrap">
+        <div class="section-heading">
+          <p class="eyebrow">How it works</p>
+          <h2 id="how-title">From chat to invoice, in three steps.</h2>
+        </div>
+        <div class="three">
+          <div class="step"><div class="symbol step-number" aria-hidden="true">1</div><h3>Send bill details</h3><p>Share the buyer, items, quantities and rates in the billing chat.</p></div>
+          <div class="step"><div class="symbol step-number" aria-hidden="true">2</div><h3>Add a new buyer once</h3><p>BillZet saves their details for the next invoice.</p></div>
+          <div class="step"><div class="symbol step-number" aria-hidden="true">3</div><h3>Get the PDF</h3><p>Download the invoice and keep its record available to your CA.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section features" id="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <div class="section-heading">
+          <p class="eyebrow">What it does</p>
+          <h2 id="features-title">The details stay together.</h2>
+        </div>
+        <div class="three">
+          <div class="feature"><div class="symbol" aria-hidden="true">%</div><h3>GST invoices</h3><p>Generate itemized PDFs with GST amounts and buyer details.</p></div>
+          <div class="feature"><div class="symbol" aria-hidden="true">B</div><h3>Saved buyers and products</h3><p>Reuse buyer information and your product master.</p></div>
+          <div class="feature"><div class="symbol" aria-hidden="true">CA</div><h3>CA dashboard and exports</h3><p>Review invoices and export records from the CA dashboard.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="roadmap" id="coming-next" aria-labelledby="next-title">
+      <div class="wrap">
+        <div class="section-heading">
+          <p class="eyebrow">Coming next</p>
+          <h2 id="next-title">More tools for easier billing.</h2>
+        </div>
+        <div class="planned">
+          <div class="planned-item"><div class="symbol" aria-hidden="true">F</div><div><h3>WhatsApp forms <span class="tag">Planned</span></h3><p>Guided fields for registration and buyer details inside WhatsApp.</p></div></div>
+          <div class="planned-item"><div class="symbol" aria-hidden="true">+</div><div><h3>More vendor tools <span class="tag">Planned</span></h3><p>Additional ways to manage everyday business records.</p></div></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footer-inner wrap">
+      <div><a class="brand" href="/">Bill<span>Zet</span></a><p>Simple billing for Indian businesses.</p></div>
+      <div class="footer-links"><a href="#how-it-works">How it works</a><a href="#features">What it does</a><a href="#coming-next">Coming next</a><a href="/login">CA login</a></div>
+    </div>
+  </footer>
+</body>
+</html>
