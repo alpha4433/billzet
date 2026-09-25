@@ -2938,6 +2938,10 @@ async function sendMsg(){
 @app.route("/chat")
 def chat_ui(): return render_template_string(CHAT_HTML)
 
+import sys
+from meta_invoice_flow import register as register_meta_invoice_flow
+register_meta_invoice_flow(app, sys.modules[__name__])
+
 if __name__=="__main__":
     print("\n"+"="*55)
     print("  BILLZET v3 - Login + Admin + Multi-CA")

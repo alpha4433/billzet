@@ -1,0 +1,153 @@
+{
+  "version": "7.3",
+  "data_api_version": "3.0",
+  "routing_model": {
+    "BUYER": ["BUYER_DETAILS", "ITEM"],
+    "BUYER_DETAILS": ["ITEM"],
+    "ITEM": ["SUCCESS"],
+    "SUCCESS": []
+  },
+  "screens": [
+    {
+      "id": "BUYER",
+      "title": "Buyer",
+      "data": {
+        "error": {"type": "string", "__example__": ""}
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Form",
+            "name": "buyer_form",
+            "children": [
+              {"type": "TextHeading", "text": "Create an invoice"},
+              {"type": "TextBody", "text": "Existing buyers only need their name."},
+              {"type": "TextCaption", "text": "${data.error}"},
+              {"type": "TextInput", "name": "buyer_name", "label": "Buyer name", "required": true},
+              {"type": "TextInput", "name": "invoice_date", "label": "Invoice date", "helper-text": "Leave blank for today or enter DD.MM.YY."},
+              {
+                "type": "Footer",
+                "label": "Continue",
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "buyer_name": "${form.buyer_name}",
+                    "invoice_date": "${form.invoice_date}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "BUYER_DETAILS",
+      "title": "New buyer",
+      "data": {
+        "error": {"type": "string", "__example__": ""}
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Form",
+            "name": "buyer_details_form",
+            "children": [
+              {"type": "TextBody", "text": "Enter these details once. BillZet will reuse them on later invoices."},
+              {"type": "TextCaption", "text": "${data.error}"},
+              {"type": "TextInput", "name": "gstin", "label": "GSTIN or NILL", "required": true},
+              {"type": "TextArea", "name": "billing_address", "label": "Billing address", "required": true},
+              {"type": "TextInput", "name": "phone", "label": "Buyer mobile number", "input-type": "phone", "required": true},
+              {
+                "type": "Footer",
+                "label": "Continue",
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "gstin": "${form.gstin}",
+                    "billing_address": "${form.billing_address}",
+                    "phone": "${form.phone}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "ITEM",
+      "title": "Invoice items",
+      "data": {
+        "item_count": {"type": "string", "__example__": "1"},
+        "summary": {"type": "string", "__example__": "Item 1. 0 saved so far."},
+        "error": {"type": "string", "__example__": ""}
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {
+            "type": "Form",
+            "name": "item_form",
+            "children": [
+              {"type": "TextHeading", "text": "${data.summary}"},
+              {"type": "TextCaption", "text": "${data.error}"},
+              {"type": "TextInput", "name": "item_name", "label": "Item or service", "required": true},
+              {"type": "TextInput", "name": "hsn_code", "label": "HSN/SAC code", "input-type": "number", "helper-text": "Required unless this product is saved in BillZet."},
+              {"type": "TextInput", "name": "qty", "label": "Quantity", "input-type": "number", "required": true},
+              {"type": "TextInput", "name": "unit", "label": "Unit (optional)", "helper-text": "For example NOS, KG or PCS."},
+              {"type": "TextInput", "name": "rate", "label": "Rate per unit (Rs)", "input-type": "number", "required": true},
+              {"type": "TextInput", "name": "discount", "label": "Discount (Rs)", "input-type": "number"},
+              {
+                "type": "RadioButtonsGroup",
+                "name": "next_step",
+                "label": "After saving this item",
+                "required": true,
+                "data-source": [
+                  {"id": "add", "title": "Add another item"},
+                  {"id": "finish", "title": "Finish invoice"}
+                ]
+              },
+              {
+                "type": "Footer",
+                "label": "Save item",
+                "on-click-action": {
+                  "name": "data_exchange",
+                  "payload": {
+                    "item_count": "${data.item_count}",
+                    "item_name": "${form.item_name}",
+                    "hsn_code": "${form.hsn_code}",
+                    "qty": "${form.qty}",
+                    "unit": "${form.unit}",
+                    "rate": "${form.rate}",
+                    "discount": "${form.discount}",
+                    "next_step": "${form.next_step}"
+                  }
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "SUCCESS",
+      "title": "Invoice created",
+      "terminal": true,
+      "success": true,
+      "data": {
+        "summary": {"type": "string", "__example__": "Invoice created. Check the chat for the PDF link."}
+      },
+      "layout": {
+        "type": "SingleColumnLayout",
+        "children": [
+          {"type": "TextHeading", "text": "Invoice ready"},
+          {"type": "TextBody", "text": "${data.summary}"},
+          {"type": "Footer", "label": "Done", "on-click-action": {"name": "complete", "payload": {}}}
+        ]
+      }
+    }
+  ]
+}
