@@ -204,10 +204,23 @@ def get_next_invoice_no(vendor_id, invoice_date=None):
     with db_connect() as c:
         row = c.execute("SELECT last_number FROM invoice_sequences WHERE vendor_id=? AND financial_year=?", (vendor_key, fy)).fetchone()
         next_number = (row[0] if row else 0) + 1
+        while c.execute("SELECT 1 FROM bills WHERE UPPER(invoice_no)=?", (f"INV-{fy}-V{str(vendor_key).zfill(4)}-{str(next_number).zfill(4)}",)).fetchone():
+            next_number += 1
         c.execute("""INSERT INTO invoice_sequences(vendor_id,financial_year,last_number) VALUES(?,?,?)
                      ON CONFLICT(vendor_id,financial_year) DO UPDATE SET last_number=excluded.last_number""",
                   (vendor_key, fy, next_number))
     return f"INV-{fy}-V{str(vendor_key).zfill(4)}-{str(next_number).zfill(4)}"
+
+def validate_custom_invoice_no(value):
+    invoice_no = str(value or "").strip().upper()
+    if not invoice_no:
+        return ""
+    if len(invoice_no) > 16 or not re.fullmatch(r"[A-Z0-9][A-Z0-9/-]*[A-Z0-9]|[A-Z0-9]", invoice_no):
+        raise ValueError("Invoice number must be 1-16 characters: letters, numbers, - or /.")
+    with db_connect() as c:
+        if c.execute("SELECT 1 FROM bills WHERE UPPER(invoice_no)=?", (invoice_no,)).fetchone():
+            raise ValueError("This invoice number is already used. Enter another number.")
+    return invoice_no
 def save_bill(data,pdf_path,pdf_token,ca_id):
     with db_connect() as c:
         c.execute("""INSERT INTO bills(invoice_no,date,vendor_name,buyer_name,buyer_gstin,item,hsn_code,qty,rate,amount,cgst_rate,sgst_rate,cgst,sgst,invoice_value,pdf_path,pdf_token,ca_id,vendor_id,buyer_id,billing_address,shipping_address,buyer_phone,seller_state,seller_state_code,buyer_state,buyer_state_code,place_of_supply,place_of_supply_code,unit,discount,taxable_value,igst_rate,igst,subtotal,amount_words,reverse_charge,financial_year,pdf_token_created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
@@ -1789,7 +1802,7 @@ def make_pdf(bill, vendor):
     amount_words_text = bill.get("amount_words") or amount_in_words(bill["invoice_value"])
     is_igst = bool(bill.get("igst", 0))
     os.makedirs("bills", exist_ok=True)
-    path = f"bills/{bill['invoice_no']}.pdf"
+    path = f"bills/{bill.get('pdf_file_id') or bill['invoice_no'].replace('/', '_')}.pdf"
     doc = SimpleDocTemplate(path, pagesize=A4, leftMargin=15*mm, rightMargin=15*mm, topMargin=10*mm, bottomMargin=10*mm)
     story = []
     def s(name, **kw):
@@ -2050,7 +2063,7 @@ def compugst_export_rows(records):
 def _build_bill(parsed, gstin, sender, vendor):
     vendor_id = vendor[0] if vendor else None
     buyer = get_buyer(parsed["buyer_name"], vendor_id=vendor_id)
-    inv = get_next_invoice_no(vendor_id, parsed.get("date"))
+    inv = validate_custom_invoice_no(parsed.get("invoice_no")) or get_next_invoice_no(vendor_id, parsed.get("date"))
     bill = calculate(parsed, gstin, inv, vendor=vendor, buyer=buyer)
     bill["vendor_name"] = vendor[2] if vendor else "Unknown"
     bill["vendor_id"] = vendor_id
@@ -2073,6 +2086,7 @@ def _build_bill(parsed, gstin, sender, vendor):
             ca_id = linked_ca[0]
             set_vendor_ca_link(vendor_id, ca_id)
     pdf_token = make_token()
+    bill["pdf_file_id"] = pdf_token
     path = make_pdf(bill, vendor)
     save_bill(bill, path, pdf_token, ca_id)
     gst_total = bill["cgst"] + bill["sgst"] + bill.get("igst", 0.0)

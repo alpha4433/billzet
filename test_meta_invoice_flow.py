@@ -119,6 +119,39 @@ class MetaInvoiceFlowTests(unittest.TestCase):
         self.assertEqual(response["screen"], "ITEM")
         self.assertEqual(self.flow._session(self.core, self.token)["invoice_date"], "27.09.26")
 
+    def test_optional_invoice_number_is_validated_and_saved(self):
+        self.exchange("BUYER", {"buyer_name": "Number Buyer"})
+        for number in ("BAD_1", "12345678901234567", "BAD/", "../BAD"):
+            response = self.exchange("INVOICE", {"invoice_no": number, "reverse_charge": "No"})
+            self.assertIn("Invoice number", response["data"]["error"])
+        response = self.exchange("INVOICE", {"invoice_no": "ab/26-27/001", "reverse_charge": "No"})
+        self.assertEqual(response["screen"], "ITEM")
+        options = json.loads(self.flow._session(self.core, self.token)["options_json"])
+        self.assertEqual(options["invoice_no"], "AB/26-27/001")
+        with self.core.db_connect() as conn:
+            conn.execute("INSERT INTO bills(invoice_no) VALUES(?)", ("AB/26-27/001",))
+        response = self.exchange("INVOICE", {"invoice_no": "ab/26-27/001", "reverse_charge": "No"})
+        self.assertIn("already used", response["data"]["error"])
+        response = self.exchange("INVOICE", {"invoice_no": "", "reverse_charge": "No"})
+        self.assertEqual(response["screen"], "ITEM")
+        self.assertEqual(json.loads(self.flow._session(self.core, self.token)["options_json"])["invoice_no"], "")
+
+    def test_custom_number_does_not_consume_automatic_sequence(self):
+        self.core.save_buyer("Numbered Buyer", "UNREGISTERED", self.vendor[0],
+                             phone="8888888888", billing_address="Main Road, Raipur",
+                             state="Chhattisgarh", state_code="22")
+        parsed = {"buyer_name": "Numbered Buyer", "date": "27.09.26", "invoice_no": "TEST/26-27/7",
+                  "items": [{"item": "Computer", "hsn_code": "8471", "qty": 1, "rate": 100,
+                             "discount": 0, "unit": "PCS"}]}
+        with patch.object(self.core, "get_next_invoice_no") as next_number, \
+             patch.object(self.core, "make_pdf", return_value="test.pdf"), \
+             patch.object(self.core, "save_bill") as save:
+            result = self.core._build_bill(parsed, "UNREGISTERED", "whatsapp:+919999999999", self.vendor)
+        next_number.assert_not_called()
+        self.assertIn("Invoice: TEST/26-27/7", result)
+        self.assertEqual(save.call_args.args[0]["invoice_no"], "TEST/26-27/7")
+        self.assertTrue(save.call_args.args[0]["pdf_file_id"])
+
     def test_saved_buyer_and_product_options_are_vendor_scoped(self):
         self.core.save_buyer("Option Buyer", "22ABCDE1234F1Z5", self.vendor[0],
                              phone="8888888888", billing_address="Main Road, Raipur")
@@ -179,6 +212,8 @@ class MetaInvoiceFlowTests(unittest.TestCase):
         self.assertIn("product_options", item["data"])
         date_field = next(child for child in invoice["layout"]["children"][0]["children"] if child.get("name") == "invoice_date")
         self.assertEqual(date_field["type"], "DatePicker")
+        number_field = next(child for child in invoice["layout"]["children"][0]["children"] if child.get("name") == "invoice_no")
+        self.assertFalse(number_field["required"])
         self.assertEqual(item["layout"]["children"][0]["children"][-2]["data-source"][0]["id"], "add")
         for screen in flow_json["screens"]:
             form = screen["layout"]["children"][0]

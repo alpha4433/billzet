@@ -90,8 +90,9 @@
           "type": "Form",
           "name": "invoice_form",
           "children": [
-            {"type": "TextBody", "text": "Invoice number, seller, bank details and totals come from BillZet."},
+            {"type": "TextBody", "text": "Leave invoice number blank for BillZet to assign the next number."},
             {"type": "TextCaption", "text": "${data.error}"},
+            {"type": "TextInput", "name": "invoice_no", "label": "Invoice number", "required": false, "helper-text": "Optional. Up to 16 letters, numbers, - or /."},
             {"type": "DatePicker", "name": "invoice_date", "label": "Invoice date", "helper-text": "Leave blank for today."},
             {"type": "TextArea", "name": "shipping_address", "label": "Ship-to address", "helper-text": "Leave blank to use billing address."},
             {"type": "Dropdown", "name": "place_of_supply_code", "label": "Place of supply", "required": false, "data-source": "${data.states}"},
@@ -99,7 +100,7 @@
               "data-source": [{"id": "No", "title": "No"}, {"id": "Yes", "title": "Yes"}]},
             {"type": "Footer", "label": "Continue", "on-click-action": {
               "name": "data_exchange", "payload": {
-                "invoice_date": "${form.invoice_date}", "shipping_address": "${form.shipping_address}",
+                "invoice_no": "${form.invoice_no}", "invoice_date": "${form.invoice_date}", "shipping_address": "${form.shipping_address}",
                 "place_of_supply_code": "${form.place_of_supply_code}", "reverse_charge": "${form.reverse_charge}"
               }
             }}

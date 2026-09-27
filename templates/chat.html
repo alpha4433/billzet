@@ -114,7 +114,8 @@
       </form>
 
       <form class="screen" id="invoice">
-        <h2>Invoice details</h2><p>Invoice number, seller and bank details come from BillZet in the live flow.</p>
+        <h2>Invoice details</h2><p>Seller and bank details come from BillZet in the live flow.</p>
+        <label class="field"><span>Invoice number</span><input id="invoice-no" maxlength="16" pattern="[A-Za-z0-9](?:[A-Za-z0-9/-]*[A-Za-z0-9])?" placeholder="Automatic"><small>Leave blank for the next number, or enter up to 16 letters, numbers, - or /.</small></label>
         <label class="field"><span>Invoice date</span><input id="invoice-date" type="date"><small>Leave blank for today, or choose a date.</small></label>
         <label class="field"><span>Ship-to address</span><textarea id="shipping-address" maxlength="300" placeholder="Leave blank to use billing address"></textarea></label>
         <label class="field"><span>Place of supply</span><select id="supply-state"><option value="AUTO">Use buyer state</option>{% for code, name in states.items() %}<option value="{{ code }}">{{ name }}</option>{% endfor %}</select></label>
@@ -203,7 +204,7 @@
       draft.items.push({name:product ? product.name : $('item-name').value.trim(),qty,unit:$('unit').value === 'OTHER' ? $('other-unit').value.trim() : $('unit').value === 'AUTO' ? (product ? product.unit : 'NOS') : $('unit').value,rate,discount});
       if (document.querySelector('input[name="next-step"]:checked').value === 'add') { $('item').reset(); toggleProduct(); toggleUnit(); show('item'); return; }
       const summary = $('summary'); summary.replaceChildren();
-      [ `Buyer: ${draft.buyer}`, `Date: ${invoiceDateLabel()}`, `Items: ${draft.items.length}`, `Preview amount before tax: Rs ${draft.items.reduce((sum,item) => sum + item.qty * item.rate - item.discount,0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}` ].forEach(text => { const row = document.createElement('div'); row.textContent = text; summary.appendChild(row); });
+      [ `Buyer: ${draft.buyer}`, `Invoice number: ${$('invoice-no').value.trim().toUpperCase() || 'Automatic'}`, `Date: ${invoiceDateLabel()}`, `Items: ${draft.items.length}`, `Preview amount before tax: Rs ${draft.items.reduce((sum,item) => sum + item.qty * item.rate - item.discount,0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}` ].forEach(text => { const row = document.createElement('div'); row.textContent = text; summary.appendChild(row); });
       addConversation(); show('done');
     });
     $('discount').addEventListener('input', () => $('discount').setCustomValidity(''));

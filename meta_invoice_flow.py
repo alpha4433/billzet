@@ -330,6 +330,10 @@ def _handle_flow(core, config, body):
         }))
         return _invoice_screen(core)
     if screen == "INVOICE":
+        try:
+            invoice_no = core.validate_custom_invoice_no(data.get("invoice_no"))
+        except ValueError as exc:
+            return _invoice_screen(core, str(exc))
         raw_date = str(data.get("invoice_date") or "today").strip()
         if raw_date.lower() in ("today", "aaj"):
             invoice_date = core.parse_flexible_date("today")
@@ -356,6 +360,7 @@ def _handle_flow(core, config, body):
         if reverse_charge not in ("Yes", "No"):
             return _invoice_screen(core, "Choose Yes or No for reverse charge.")
         _update(core, token, invoice_date=invoice_date, options_json=json.dumps({
+            "invoice_no": invoice_no,
             "shipping_address": shipping_address, "place_of_supply_code": pos_code,
             "reverse_charge": reverse_charge,
         }))
@@ -413,6 +418,9 @@ def _finish(core, config, token, state, items):
         Thread(target=_deliver_invoice, args=(config, state["sender"], result, core.app.logger), daemon=True).start()
         return {"screen": "SUCCESS", "data": {"summary": "Invoice created. Check the chat for the PDF link.",
                                                "extension_message_response": {"params": {"flow_token": token}}}}
+    except ValueError as exc:
+        _update(core, token, status="failed")
+        return _flow_error(core, state["vendor_id"], "ITEM", str(exc), items)
     except Exception:
         _update(core, token, status="failed")
         core.app.logger.exception("Meta invoice Flow failed")
