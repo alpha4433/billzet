@@ -331,11 +331,17 @@ def _handle_flow(core, config, body):
         return _invoice_screen(core)
     if screen == "INVOICE":
         raw_date = str(data.get("invoice_date") or "today").strip()
-        if raw_date.lower() not in ("today", "aaj"):
-            try:
-                datetime.strptime(raw_date, "%d.%m.%y")
-            except ValueError:
-                return _invoice_screen(core, "Use DD.MM.YY for the invoice date, or leave it blank.")
+        if raw_date.lower() in ("today", "aaj"):
+            invoice_date = core.parse_flexible_date("today")
+        else:
+            for date_format in ("%Y-%m-%d", "%d.%m.%y"):
+                try:
+                    invoice_date = datetime.strptime(raw_date, date_format).strftime("%d.%m.%y")
+                    break
+                except ValueError:
+                    pass
+            else:
+                return _invoice_screen(core, "Choose a valid invoice date, or leave it blank for today.")
         shipping_address = str(data.get("shipping_address") or "").strip()
         if shipping_address and len(shipping_address) < 5:
             return _invoice_screen(core, "Enter a complete shipping address or leave it blank.")
@@ -349,7 +355,7 @@ def _handle_flow(core, config, body):
         reverse_charge = str(data.get("reverse_charge") or "No")
         if reverse_charge not in ("Yes", "No"):
             return _invoice_screen(core, "Choose Yes or No for reverse charge.")
-        _update(core, token, invoice_date=core.parse_flexible_date(raw_date), options_json=json.dumps({
+        _update(core, token, invoice_date=invoice_date, options_json=json.dumps({
             "shipping_address": shipping_address, "place_of_supply_code": pos_code,
             "reverse_charge": reverse_charge,
         }))

@@ -92,7 +92,7 @@
           "children": [
             {"type": "TextBody", "text": "Invoice number, seller, bank details and totals come from BillZet."},
             {"type": "TextCaption", "text": "${data.error}"},
-            {"type": "TextInput", "name": "invoice_date", "label": "Invoice date", "helper-text": "Blank for today, or DD.MM.YY."},
+            {"type": "DatePicker", "name": "invoice_date", "label": "Invoice date", "helper-text": "Leave blank for today."},
             {"type": "TextArea", "name": "shipping_address", "label": "Ship-to address", "helper-text": "Leave blank to use billing address."},
             {"type": "Dropdown", "name": "place_of_supply_code", "label": "Place of supply", "required": false, "data-source": "${data.states}"},
             {"type": "RadioButtonsGroup", "name": "reverse_charge", "label": "Reverse charge", "required": true,

@@ -109,7 +109,15 @@ class MetaInvoiceFlowTests(unittest.TestCase):
     def test_invalid_date_is_not_silently_changed_to_today(self):
         self.exchange("BUYER", {"buyer_name": "Date Buyer"})
         response = self.exchange("INVOICE", {"invoice_date": "31.02.26", "reverse_charge": "No"})
-        self.assertIn("DD.MM.YY", response["data"]["error"])
+        self.assertIn("valid invoice date", response["data"]["error"])
+        response = self.exchange("INVOICE", {"invoice_date": "2026-02-31", "reverse_charge": "No"})
+        self.assertIn("valid invoice date", response["data"]["error"])
+
+    def test_calendar_date_is_stored_in_invoice_format(self):
+        self.exchange("BUYER", {"buyer_name": "Date Buyer"})
+        response = self.exchange("INVOICE", {"invoice_date": "2026-09-27", "reverse_charge": "No"})
+        self.assertEqual(response["screen"], "ITEM")
+        self.assertEqual(self.flow._session(self.core, self.token)["invoice_date"], "27.09.26")
 
     def test_saved_buyer_and_product_options_are_vendor_scoped(self):
         self.core.save_buyer("Option Buyer", "22ABCDE1234F1Z5", self.vendor[0],
@@ -165,9 +173,12 @@ class MetaInvoiceFlowTests(unittest.TestCase):
         self.assertEqual(flow_json["routing_model"]["BUYER"], ["BUYER_DETAILS", "INVOICE"])
         self.assertEqual(flow_json["routing_model"]["INVOICE"], ["ITEM"])
         buyer = next(screen for screen in flow_json["screens"] if screen["id"] == "BUYER")
+        invoice = next(screen for screen in flow_json["screens"] if screen["id"] == "INVOICE")
         item = next(screen for screen in flow_json["screens"] if screen["id"] == "ITEM")
         self.assertIn("buyer_options", buyer["data"])
         self.assertIn("product_options", item["data"])
+        date_field = next(child for child in invoice["layout"]["children"][0]["children"] if child.get("name") == "invoice_date")
+        self.assertEqual(date_field["type"], "DatePicker")
         self.assertEqual(item["layout"]["children"][0]["children"][-2]["data-source"][0]["id"], "add")
         for screen in flow_json["screens"]:
             form = screen["layout"]["children"][0]
