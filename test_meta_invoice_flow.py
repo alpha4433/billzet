@@ -292,6 +292,17 @@ class MetaInvoiceFlowTests(unittest.TestCase):
         self.core.save_vendor("ca_added_duplicate", "Duplicate Seller", "UNREGISTERED", "8888888888", "")
         self.assertIsNone(self.flow._find_vendor(self.core, "918888888888"))
 
+    def test_public_chat_is_an_interactive_preview(self):
+        client = self.core.app.test_client()
+        chat = client.get("/chat")
+        self.assertEqual(chat.status_code, 200)
+        self.assertIn(b"Interactive preview only", chat.data)
+        self.assertIn(b"No invoice, PDF, or vendor record is created", chat.data)
+        self.assertNotIn(b"fetch('/test'", chat.data)
+        landing = client.get("/")
+        self.assertEqual(landing.status_code, 200)
+        self.assertIn(b"Try the guided chat", landing.data)
+
     def test_registered_webhook_verifies_challenge_and_signature(self):
         with patch.dict(os.environ, {"BILLZET_META_VERIFY_TOKEN": "verify-test",
                                   "BILLZET_META_APP_SECRET": "secret-test"}):

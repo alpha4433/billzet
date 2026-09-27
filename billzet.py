@@ -2943,7 +2943,7 @@ async function sendMsg(){
 </script></body></html>"""
 
 @app.route("/chat")
-def chat_ui(): return render_template_string(CHAT_HTML)
+def chat_ui(): return render_template("chat.html", states=STATE_CODES)
 
 import sys
 from meta_invoice_flow import register as register_meta_invoice_flow
