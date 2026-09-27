@@ -1589,8 +1589,10 @@ def calculate(parsed, buyer_gstin, invoice_no, vendor=None, buyer=None):
     if not buyer_state_code and seller_state_code:
         buyer_state_code = seller_state_code
         buyer_state = buyer_state or seller_state
-    same_state = bool(seller_state_code) and seller_state_code == buyer_state_code
-    is_interstate = bool(seller_state_code and buyer_state_code and seller_state_code != buyer_state_code)
+    place_of_supply_code = clean_state_code(parsed.get("place_of_supply_code", "")) or buyer_state_code
+    place_of_supply = gst_state_name(place_of_supply_code) or buyer_state or seller_state
+    same_state = bool(seller_state_code) and seller_state_code == place_of_supply_code
+    is_interstate = bool(seller_state_code and place_of_supply_code and seller_state_code != place_of_supply_code)
 
     line_items = []
     subtotal = discount_total = taxable_value_total = cgst_total = sgst_total = igst_total = 0.0
@@ -1663,11 +1665,11 @@ def calculate(parsed, buyer_gstin, invoice_no, vendor=None, buyer=None):
         "seller_state_code": seller_state_code,
         "buyer_state": buyer_state,
         "buyer_state_code": buyer_state_code,
-        "place_of_supply": buyer_state or seller_state,
-        "place_of_supply_code": buyer_state_code or seller_state_code,
+        "place_of_supply": place_of_supply,
+        "place_of_supply_code": place_of_supply_code or seller_state_code,
         "invoice_value": invoice_value,
         "amount_words": amount_in_words(invoice_value),
-        "reverse_charge": "No",
+        "reverse_charge": parsed.get("reverse_charge", "No"),
         "unit": "LINES" if len(line_items) > 1 else (line_items[0]["unit"] if line_items else "NOS"),
         "items": line_items,
         "item_count": len(line_items),
@@ -2054,7 +2056,7 @@ def _build_bill(parsed, gstin, sender, vendor):
     bill["vendor_id"] = vendor_id
     bill["buyer_id"] = buyer[0] if buyer else None
     bill["billing_address"] = buyer[5] if buyer and len(buyer) > 5 else ""
-    bill["shipping_address"] = buyer[6] if buyer and len(buyer) > 6 else ""
+    bill["shipping_address"] = parsed.get("shipping_address") or (buyer[6] if buyer and len(buyer) > 6 else "")
     bill["buyer_phone"] = buyer[3] if buyer and len(buyer) > 3 else ""
     bill["seller_state"] = bill.get("seller_state") or (vendor[10] if vendor and len(vendor) > 10 else "")
     bill["seller_state_code"] = bill.get("seller_state_code") or (vendor[11] if vendor and len(vendor) > 11 else "")

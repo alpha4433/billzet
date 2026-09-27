@@ -69,14 +69,14 @@ def _send_text(config, to, body):
     _api_message(config, to, {"type": "text", "text": {"body": body}})
 
 
-def _send_flow(config, to, token):
+def _send_flow(config, to, token, buyer_options):
     params = {
         "flow_message_version": "3",
         "flow_action": "navigate",
         "flow_token": token,
         "flow_id": config["flow_id"],
         "flow_cta": "Create invoice",
-        "flow_action_payload": {"screen": "BUYER", "data": {"error": ""}},
+        "flow_action_payload": {"screen": "BUYER", "data": {"error": "", "buyer_options": buyer_options}},
     }
     if config["flow_mode"] == "draft":
         params["mode"] = "draft"
@@ -109,10 +109,14 @@ def _init_db(core):
         conn.execute("""CREATE TABLE IF NOT EXISTS meta_invoice_flows (
             token TEXT PRIMARY KEY, sender TEXT NOT NULL, vendor_id INTEGER NOT NULL,
             buyer_name TEXT NOT NULL DEFAULT '', invoice_date TEXT NOT NULL DEFAULT '',
-            buyer_json TEXT NOT NULL DEFAULT '{}', items_json TEXT NOT NULL DEFAULT '[]',
+            buyer_json TEXT NOT NULL DEFAULT '{}', options_json TEXT NOT NULL DEFAULT '{}',
+            items_json TEXT NOT NULL DEFAULT '[]',
             status TEXT NOT NULL DEFAULT 'open', result TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(meta_invoice_flows)")}
+        if "options_json" not in columns:
+            conn.execute("ALTER TABLE meta_invoice_flows ADD COLUMN options_json TEXT NOT NULL DEFAULT '{}'")
         conn.execute("""CREATE TABLE IF NOT EXISTS meta_webhook_events (
             message_id TEXT PRIMARY KEY, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )""")
@@ -135,10 +139,10 @@ def _new_session(core, wa_id, vendor):
 
 def _session(core, token):
     with closing(core.db_connect()) as conn:
-        row = conn.execute("SELECT token,sender,vendor_id,buyer_name,invoice_date,buyer_json,items_json,status,result,created_at FROM meta_invoice_flows WHERE token=?", (token,)).fetchone()
+        row = conn.execute("SELECT token,sender,vendor_id,buyer_name,invoice_date,buyer_json,options_json,items_json,status,result,created_at FROM meta_invoice_flows WHERE token=?", (token,)).fetchone()
     if not row:
         return None
-    keys = ("token", "sender", "vendor_id", "buyer_name", "invoice_date", "buyer_json", "items_json", "status", "result", "created_at")
+    keys = ("token", "sender", "vendor_id", "buyer_name", "invoice_date", "buyer_json", "options_json", "items_json", "status", "result", "created_at")
     record = dict(zip(keys, row))
     try:
         created = datetime.fromisoformat(record["created_at"])
@@ -150,7 +154,7 @@ def _session(core, token):
 
 
 def _update(core, token, **fields):
-    allowed = {"buyer_name", "invoice_date", "buyer_json", "items_json", "status", "result"}
+    allowed = {"buyer_name", "invoice_date", "buyer_json", "options_json", "items_json", "status", "result"}
     if not fields or not set(fields) <= allowed:
         raise ValueError("Invalid Flow update")
     assignments = ", ".join(f"{key}=?" for key in fields)
@@ -158,18 +162,57 @@ def _update(core, token, **fields):
         conn.execute(f"UPDATE meta_invoice_flows SET {assignments} WHERE token=?", (*fields.values(), token))
 
 
-def _item_screen(items, error=""):
+def _buyer_options(core, vendor_id):
+    with closing(core.db_connect()) as conn:
+        rows = conn.execute("SELECT id,name FROM buyers WHERE vendor_id=? ORDER BY name LIMIT 199", (vendor_id,)).fetchall()
+    return [{"id": "manual", "title": "New or other buyer"}] + [
+        {"id": str(row[0]), "title": row[1][:30]} for row in rows
+    ]
+
+
+def _product_options(core, vendor_id):
+    products = core.get_products_for_vendor(vendor_id)[:199]
+    return [{"id": "manual", "title": "New or other item"}] + [
+        {"id": str(row[0]), "title": row[2][:30]} for row in products
+    ]
+
+
+def _state_options(core, include_auto=False):
+    choices = [{"id": code, "title": name[:30]} for code, name in core.STATE_CODES.items()]
+    return ([{"id": "AUTO", "title": "Use buyer state"}] if include_auto else []) + choices
+
+
+def _buyer_screen(core, vendor_id, error=""):
+    return {"screen": "BUYER", "data": {"error": error, "buyer_options": _buyer_options(core, vendor_id)}}
+
+
+def _details_screen(core, error=""):
+    return {"screen": "BUYER_DETAILS", "data": {"error": error, "states": _state_options(core)}}
+
+
+def _invoice_screen(core, error=""):
+    return {"screen": "INVOICE", "data": {"error": error, "states": _state_options(core, include_auto=True)}}
+
+
+def _item_screen(core, vendor_id, items, error=""):
     count = len(items) + 1
     return {"screen": "ITEM", "data": {
         "item_count": str(count),
         "summary": f"Item {count}. {len(items)} saved so far.",
         "error": error,
+        "product_options": _product_options(core, vendor_id),
     }}
 
 
-def _flow_error(screen, message, items=None):
+def _flow_error(core, vendor_id, screen, message, items=None):
     if screen == "ITEM":
-        return _item_screen(items or [], message)
+        return _item_screen(core, vendor_id, items or [], message)
+    if screen == "BUYER":
+        return _buyer_screen(core, vendor_id, message)
+    if screen == "BUYER_DETAILS":
+        return _details_screen(core, message)
+    if screen == "INVOICE":
+        return _invoice_screen(core, message)
     return {"screen": screen, "data": {"error": message}}
 
 
@@ -184,7 +227,15 @@ def _number(value, label, allow_zero=False):
 
 
 def _parse_item(core, data, vendor_id):
-    name = str(data.get("item_name") or "").strip()
+    product_id = str(data.get("product_choice") or "manual")
+    selected = None
+    if product_id != "manual":
+        with closing(core.db_connect()) as conn:
+            selected = conn.execute("SELECT * FROM vendor_products WHERE id=? AND vendor_id=? AND is_active=1",
+                                    (product_id, vendor_id)).fetchone()
+        if not selected:
+            raise ValueError("Choose a saved product or enter a new item.")
+    name = selected[2] if selected else str(data.get("item_name") or "").strip()
     if not 1 <= len(name) <= 120:
         raise ValueError("Enter an item name.")
     qty = _number(data.get("qty"), "quantity")
@@ -192,11 +243,18 @@ def _parse_item(core, data, vendor_id):
     discount = _number(data.get("discount") or 0, "discount", allow_zero=True)
     if discount > qty * rate:
         raise ValueError("Discount cannot exceed item value.")
-    product = core.find_product_for_vendor(vendor_id, name)
-    hsn = core.clean_hsn_code(str(data.get("hsn_code") or "")) or (product[5] if product else "")
+    product = selected or core.find_product_for_vendor(vendor_id, name)
+    hsn = (product[5] if selected else core.clean_hsn_code(str(data.get("hsn_code") or "")) or
+           (product[5] if product else ""))
     if not hsn or not core.hsn_exists(hsn):
         raise ValueError("Enter an HSN code available in BillZet.")
-    unit = str(data.get("unit") or (product[4] if product else "NOS")).strip().upper()
+    unit_choice = str(data.get("unit_choice") or "AUTO").upper()
+    if unit_choice == "OTHER":
+        unit = str(data.get("unit_other") or "").strip().upper()
+    elif unit_choice == "AUTO":
+        unit = str(data.get("unit") or (product[4] if product else "NOS")).strip().upper()
+    else:
+        unit = unit_choice
     if not re.fullmatch(r"[A-Z]{1,10}", unit):
         raise ValueError("Enter a valid unit, for example NOS or KG.")
     return {"item": name, "hsn_code": hsn, "qty": qty, "rate": rate, "discount": discount, "unit": unit}
@@ -211,68 +269,109 @@ def _handle_flow(core, config, body):
     token = body.get("flow_token")
     state = _session(core, token)
     if not state:
-        return {"screen": "BUYER", "data": {"error": "This invoice session expired. Send Bill again."}}
+        return {"screen": "BUYER", "data": {
+            "error": "This invoice session expired. Send Bill again.",
+            "buyer_options": [{"id": "manual", "title": "New or other buyer"}],
+        }}
     if state["status"] == "complete":
         return {"screen": "SUCCESS", "data": {"summary": state["result"], "extension_message_response": {"params": {"flow_token": token}}}}
     if state["status"] != "open":
-        return _flow_error("ITEM", "This invoice is being processed. Please wait.")
+        return _flow_error(core, state["vendor_id"], "ITEM", "This invoice is being processed. Please wait.")
     if action == "INIT":
-        return {"screen": "BUYER", "data": {"error": ""}}
+        return _buyer_screen(core, state["vendor_id"])
     if action == "BACK":
         screen = body.get("screen") or "BUYER"
-        return _item_screen(json.loads(state["items_json"])) if screen == "ITEM" else _flow_error(screen, "")
+        if screen == "ITEM":
+            return _item_screen(core, state["vendor_id"], json.loads(state["items_json"]))
+        return _flow_error(core, state["vendor_id"], screen, "")
     if action != "data_exchange":
         raise ValueError("Unsupported Flow action")
     screen = body.get("screen")
     data = body.get("data") or {}
     if screen == "BUYER":
+        choice = str(data.get("buyer_choice") or "manual")
         buyer_name = str(data.get("buyer_name") or "").strip().title()
+        if choice != "manual":
+            with closing(core.db_connect()) as conn:
+                row = conn.execute("SELECT name FROM buyers WHERE id=? AND vendor_id=?", (choice, state["vendor_id"])).fetchone()
+            if not row:
+                return _buyer_screen(core, state["vendor_id"], "Choose a saved buyer or enter a name.")
+            buyer_name = row[0]
         if not 2 <= len(buyer_name) <= 100:
-            return _flow_error(screen, "Enter a buyer name.")
+            return _buyer_screen(core, state["vendor_id"], "Enter a buyer name.")
         vendor = core.get_vendor_by_id(state["vendor_id"])
         if not vendor:
-            return _flow_error(screen, "Vendor account not found.")
-        raw_date = str(data.get("invoice_date") or "today").strip()
-        if raw_date.lower() not in ("today", "aaj"):
-            try:
-                datetime.strptime(raw_date, "%d.%m.%y")
-            except ValueError:
-                return _flow_error(screen, "Use DD.MM.YY for the invoice date, or leave it blank.")
-        invoice_date = core.parse_flexible_date(raw_date)
+            return _buyer_screen(core, state["vendor_id"], "Vendor account not found.")
         buyer = core.get_buyer(buyer_name, vendor_id=vendor[0])
-        _update(core, token, buyer_name=buyer_name, invoice_date=invoice_date)
+        _update(core, token, buyer_name=buyer_name)
         if buyer and not core.buyer_missing_fields(core.buyer_record_to_data(buyer)):
-            return _item_screen(json.loads(state["items_json"]))
-        return {"screen": "BUYER_DETAILS", "data": {"error": ""}}
+            return _invoice_screen(core)
+        return _details_screen(core)
     if screen == "BUYER_DETAILS":
         gstin = core.clean_gstin(str(data.get("gstin") or ""))
         phone = core.clean_phone(str(data.get("phone") or ""))
         address = str(data.get("billing_address") or "").strip()
         if not gstin or not phone or len(address) < 5:
-            return _flow_error(screen, "Enter GSTIN (or NILL), address and a 10-digit phone.")
-        _update(core, token, buyer_json=json.dumps({"gstin": gstin, "phone": phone, "billing_address": address}))
-        return _item_screen(json.loads(state["items_json"]))
+            return _details_screen(core, "Enter GSTIN (or NILL), address and a 10-digit phone.")
+        if gstin == "UNREGISTERED":
+            state_code = core.clean_state_code(str(data.get("state_code") or ""))
+            if not state_code:
+                return _details_screen(core, "Choose the buyer's state for a non-GST buyer.")
+        else:
+            state_code = core.clean_state_code(gstin[:2])
+            if not state_code:
+                return _details_screen(core, "The GSTIN has an unknown state code.")
+        _update(core, token, buyer_json=json.dumps({
+            "gstin": gstin, "phone": phone, "billing_address": address,
+            "state_code": state_code, "state": core.buyer_state_name_from_code(state_code),
+        }))
+        return _invoice_screen(core)
+    if screen == "INVOICE":
+        raw_date = str(data.get("invoice_date") or "today").strip()
+        if raw_date.lower() not in ("today", "aaj"):
+            try:
+                datetime.strptime(raw_date, "%d.%m.%y")
+            except ValueError:
+                return _invoice_screen(core, "Use DD.MM.YY for the invoice date, or leave it blank.")
+        shipping_address = str(data.get("shipping_address") or "").strip()
+        if shipping_address and len(shipping_address) < 5:
+            return _invoice_screen(core, "Enter a complete shipping address or leave it blank.")
+        pos_choice = str(data.get("place_of_supply_code") or "AUTO")
+        pos_code = "" if pos_choice == "AUTO" else core.clean_state_code(pos_choice)
+        if pos_choice != "AUTO" and not pos_code:
+            return _invoice_screen(core, "Choose a valid place of supply state.")
+        buyer = core.get_buyer(state["buyer_name"], vendor_id=state["vendor_id"])
+        if buyer and buyer[2] == "UNREGISTERED" and not buyer[8] and not pos_code:
+            return _invoice_screen(core, "Choose a place of supply for this buyer.")
+        reverse_charge = str(data.get("reverse_charge") or "No")
+        if reverse_charge not in ("Yes", "No"):
+            return _invoice_screen(core, "Choose Yes or No for reverse charge.")
+        _update(core, token, invoice_date=core.parse_flexible_date(raw_date), options_json=json.dumps({
+            "shipping_address": shipping_address, "place_of_supply_code": pos_code,
+            "reverse_charge": reverse_charge,
+        }))
+        return _item_screen(core, state["vendor_id"], json.loads(state["items_json"]))
     if screen == "ITEM":
         items = json.loads(state["items_json"])
         try:
             expected = int(data.get("item_count"))
         except (TypeError, ValueError):
-            return _flow_error(screen, "Please refresh this invoice form.", items)
+            return _flow_error(core, state["vendor_id"], screen, "Please refresh this invoice form.", items)
         if expected <= len(items):
-            return _item_screen(items)
+            return _item_screen(core, state["vendor_id"], items)
         if expected != len(items) + 1:
-            return _flow_error(screen, "Please refresh this invoice form.", items)
+            return _flow_error(core, state["vendor_id"], screen, "Please refresh this invoice form.", items)
         try:
             item = _parse_item(core, data, state["vendor_id"])
         except ValueError as exc:
-            return _flow_error(screen, str(exc), items)
+            return _flow_error(core, state["vendor_id"], screen, str(exc), items)
         items.append(item)
         choice = data.get("next_step")
         if choice not in ("add", "finish"):
-            return _flow_error(screen, "Choose Add another or Finish invoice.", items[:-1])
+            return _flow_error(core, state["vendor_id"], screen, "Choose Add another or Finish invoice.", items[:-1])
         _update(core, token, items_json=json.dumps(items))
         if choice == "add":
-            return _item_screen(items)
+            return _item_screen(core, state["vendor_id"], items)
         return _finish(core, config, token, state, items)
     raise ValueError("Unknown Flow screen")
 
@@ -281,7 +380,7 @@ def _finish(core, config, token, state, items):
     with closing(core.db_connect()) as conn, conn:
         changed = conn.execute("UPDATE meta_invoice_flows SET status='processing' WHERE token=? AND status='open'", (token,)).rowcount
     if not changed:
-        return _flow_error("ITEM", "This invoice is already being processed.", items)
+        return _flow_error(core, state["vendor_id"], "ITEM", "This invoice is already being processed.", items)
     try:
         vendor = core.get_vendor_by_id(state["vendor_id"])
         if not vendor:
@@ -293,11 +392,13 @@ def _finish(core, config, token, state, items):
                 raise ValueError("Buyer details are missing")
             core.save_buyer(state["buyer_name"], details["gstin"], vendor_id=vendor[0],
                             phone=details["phone"], billing_address=details["billing_address"],
-                            shipping_address=details["billing_address"])
+                            shipping_address=details["billing_address"],
+                            state=details["state"], state_code=details["state_code"])
             buyer = core.get_buyer(state["buyer_name"], vendor_id=vendor[0])
+        options = json.loads(state["options_json"])
         parsed = {"buyer_name": state["buyer_name"], "date": state["invoice_date"], "items": items,
                   "item": items[0]["item"], "hsn_code": items[0]["hsn_code"],
-                  "qty": items[0]["qty"], "rate": items[0]["rate"]}
+                  "qty": items[0]["qty"], "rate": items[0]["rate"], **options}
         result = core._build_bill(parsed, buyer[2], _sender_for(state["sender"]), vendor)
         _update(core, token, status="complete", result=result)
         Thread(target=_deliver_invoice, args=(config, state["sender"], result, core.app.logger), daemon=True).start()
@@ -306,7 +407,7 @@ def _finish(core, config, token, state, items):
     except Exception:
         _update(core, token, status="failed")
         core.app.logger.exception("Meta invoice Flow failed")
-        return _flow_error("ITEM", "Invoice could not be completed. Please contact BillZet support.", items)
+        return _flow_error(core, state["vendor_id"], "ITEM", "Invoice could not be completed. Please contact BillZet support.", items)
 
 
 def _decrypt(config, body):
@@ -335,8 +436,37 @@ def _valid_signature(secret):
     return hmac.compare_digest(expected, request.headers.get("X-Hub-Signature-256", ""))
 
 
+def _register_public_key_if_requested(config, logger):
+    if os.getenv("BILLZET_META_REGISTER_PUBLIC_KEY") != "1":
+        return False
+    if (not config.get("access_token") or not config.get("private_key") or
+            not re.fullmatch(r"\d+", config.get("phone_id", "")) or
+            not re.fullmatch(r"v\d+\.\d+", config.get("graph_version", ""))):
+        logger.error("Meta public key registration skipped: configuration is incomplete")
+        return False
+    try:
+        password = config.get("key_password", "").encode() or None
+        private_key = serialization.load_pem_private_key(config["private_key"].encode(), password=password)
+        public_key = private_key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
+        ).decode()
+        response = requests.post(
+            f"https://graph.facebook.com/{config['graph_version']}/{config['phone_id']}/whatsapp_business_encryption",
+            headers={"Authorization": f"Bearer {config['access_token']}"},
+            files={"business_public_key": (None, public_key)},
+            timeout=15,
+        )
+        response.raise_for_status()
+    except (TypeError, ValueError, requests.RequestException):
+        logger.exception("Meta public key registration failed")
+        return False
+    logger.info("Meta Flow public key registered for configured phone number")
+    return True
+
+
 def register(app, core):
     _init_db(core)
+    _register_public_key_if_requested(_config(), app.logger)
 
     @app.route("/meta/webhook", methods=["GET", "POST"])
     def meta_webhook():
@@ -376,7 +506,7 @@ def register(app, core):
                                 _send_text(config, wa_id, "Invoice form is not configured yet.")
                             else:
                                 token = _new_session(core, wa_id, vendor)
-                                _send_flow(config, wa_id, token)
+                                _send_flow(config, wa_id, token, _buyer_options(core, vendor[0]))
                         else:
                             _send_text(config, wa_id, core.process(sender, text))
                     except requests.RequestException:

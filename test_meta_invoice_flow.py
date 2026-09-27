@@ -5,10 +5,13 @@ import hashlib
 import hmac
 import json
 import os
+import re
+import sqlite3
 import sys
 import unittest
 import uuid
-from unittest.mock import patch
+from contextlib import closing
+from unittest.mock import Mock, patch
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -50,10 +53,11 @@ class MetaInvoiceFlowTests(unittest.TestCase):
         })
 
     def test_more_than_five_items_use_one_loop_and_one_invoice(self):
-        self.assertEqual(self.exchange("BUYER", {"buyer_name": "New Buyer", "invoice_date": "today"})["screen"], "BUYER_DETAILS")
+        self.assertEqual(self.exchange("BUYER", {"buyer_name": "New Buyer"})["screen"], "BUYER_DETAILS")
         self.assertEqual(self.exchange("BUYER_DETAILS", {
-            "gstin": "NILL", "phone": "8888888888", "billing_address": "Main Road, Raipur",
-        })["screen"], "ITEM")
+            "gstin": "NILL", "phone": "8888888888", "billing_address": "Main Road, Raipur", "state_code": "22",
+        })["screen"], "INVOICE")
+        self.assertEqual(self.exchange("INVOICE", {"invoice_date": "today", "reverse_charge": "No"})["screen"], "ITEM")
         calls = []
 
         def build(parsed, gstin, sender, vendor):
@@ -71,14 +75,18 @@ class MetaInvoiceFlowTests(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(len(calls[0][0]["items"]), 7)
             self.assertEqual(calls[0][1], "UNREGISTERED")
+            self.assertEqual(self.core.get_buyer("New Buyer", self.vendor[0])[8], "22")
             again = self.exchange("ITEM", {"item_count": "7"})
             self.assertEqual(again["screen"], "SUCCESS")
             self.assertEqual(len(calls), 1)
 
     def test_existing_buyer_skips_details_and_stale_item_is_not_duplicated(self):
         self.core.save_buyer("Repeat Buyer", "UNREGISTERED", self.vendor[0],
-                             phone="8888888888", billing_address="Market Road, Raipur")
-        self.assertEqual(self.exchange("BUYER", {"buyer_name": "Repeat Buyer"})["screen"], "ITEM")
+                             phone="8888888888", billing_address="Market Road, Raipur",
+                             state="Chhattisgarh", state_code="22")
+        buyer_id = self.core.get_buyer("Repeat Buyer", self.vendor[0])[0]
+        self.assertEqual(self.exchange("BUYER", {"buyer_choice": str(buyer_id)})["screen"], "INVOICE")
+        self.assertEqual(self.exchange("INVOICE", {"reverse_charge": "No"})["screen"], "ITEM")
         item = {"item_count": "1", "item_name": "Computer", "hsn_code": "8471",
                 "qty": "1", "rate": "100", "discount": "", "unit": "", "next_step": "add"}
         self.exchange("ITEM", item)
@@ -89,7 +97,8 @@ class MetaInvoiceFlowTests(unittest.TestCase):
 
     def test_rejects_invalid_amount_and_unknown_hsn(self):
         self.exchange("BUYER", {"buyer_name": "Bad Hsn"})
-        self.exchange("BUYER_DETAILS", {"gstin": "NILL", "phone": "8888888888", "billing_address": "Main Road"})
+        self.exchange("BUYER_DETAILS", {"gstin": "NILL", "phone": "8888888888", "billing_address": "Main Road", "state_code": "22"})
+        self.exchange("INVOICE", {"reverse_charge": "No"})
         base = {"item_count": "1", "item_name": "Computer", "hsn_code": "9999", "qty": "1",
                 "rate": "100", "discount": "0", "unit": "NOS", "next_step": "add"}
         self.assertIn("HSN", self.exchange("ITEM", base)["data"]["error"])
@@ -98,8 +107,107 @@ class MetaInvoiceFlowTests(unittest.TestCase):
         self.assertIn("quantity", self.exchange("ITEM", base)["data"]["error"])
 
     def test_invalid_date_is_not_silently_changed_to_today(self):
-        response = self.exchange("BUYER", {"buyer_name": "Date Buyer", "invoice_date": "31.02.26"})
+        self.exchange("BUYER", {"buyer_name": "Date Buyer"})
+        response = self.exchange("INVOICE", {"invoice_date": "31.02.26", "reverse_charge": "No"})
         self.assertIn("DD.MM.YY", response["data"]["error"])
+
+    def test_saved_buyer_and_product_options_are_vendor_scoped(self):
+        self.core.save_buyer("Option Buyer", "22ABCDE1234F1Z5", self.vendor[0],
+                             phone="8888888888", billing_address="Main Road, Raipur")
+        self.core.save_vendor_product(self.vendor[0], "Laptop", "8471", "PCS")
+        buyer_screen = self.flow._handle_flow(self.core, self.config, {"action": "INIT", "flow_token": self.token})
+        self.assertIn("Option Buyer", [row["title"] for row in buyer_screen["data"]["buyer_options"]])
+        buyer_id = self.core.get_buyer("Option Buyer", self.vendor[0])[0]
+        self.assertEqual(self.exchange("BUYER", {"buyer_choice": str(buyer_id)})["screen"], "INVOICE")
+        item_screen = self.exchange("INVOICE", {"reverse_charge": "No"})
+        products = item_screen["data"]["product_options"]
+        product_id = next(row["id"] for row in products if row["title"] == "Laptop")
+        item = self.flow._parse_item(self.core, {"product_choice": product_id, "qty": "2", "rate": "100"}, self.vendor[0])
+        self.assertEqual((item["item"], item["hsn_code"], item["unit"]), ("Laptop", "8471", "PCS"))
+        with self.assertRaisesRegex(ValueError, "saved product"):
+            self.flow._parse_item(self.core, {"product_choice": "999999", "qty": "2", "rate": "100"}, self.vendor[0])
+
+    def test_invoice_options_reach_bill_calculation(self):
+        self.core.save_buyer("Interstate Buyer", "27ABCDE1234F1Z5", self.vendor[0],
+                             phone="8888888888", billing_address="Market Road, Mumbai", state="Maharashtra", state_code="27")
+        self.exchange("BUYER", {"buyer_name": "Interstate Buyer"})
+        self.exchange("INVOICE", {"invoice_date": "27.09.26", "shipping_address": "Other Road, Pune",
+                                  "place_of_supply_code": "22", "reverse_charge": "Yes"})
+        state = self.flow._session(self.core, self.token)
+        options = json.loads(state["options_json"])
+        self.assertEqual(options["shipping_address"], "Other Road, Pune")
+        buyer = self.core.get_buyer("Interstate Buyer", self.vendor[0])
+        parsed = {"date": state["invoice_date"], "buyer_name": "Interstate Buyer",
+                  "items": [{"item": "Laptop", "hsn_code": "8471", "qty": 1, "rate": 100, "discount": 0, "unit": "PCS"}], **options}
+        bill = self.core.calculate(parsed, buyer[2], "TEST-001", vendor=self.vendor, buyer=buyer)
+        self.assertEqual(bill["place_of_supply_code"], "22")
+        self.assertEqual(bill["reverse_charge"], "Yes")
+        self.assertEqual((bill["cgst"], bill["sgst"], bill["igst"]), (9.0, 9.0, 0.0))
+
+    def test_non_gst_buyer_requires_state(self):
+        self.exchange("BUYER", {"buyer_name": "No Gst Buyer"})
+        response = self.exchange("BUYER_DETAILS", {
+            "gstin": "NILL", "phone": "8888888888", "billing_address": "Market Road, Pune",
+        })
+        self.assertIn("state", response["data"]["error"])
+
+    def test_existing_non_gst_buyer_without_state_requires_place_of_supply(self):
+        self.core.save_buyer("Old Buyer", "UNREGISTERED", self.vendor[0],
+                             phone="8888888888", billing_address="Market Road, Raipur")
+        self.exchange("BUYER", {"buyer_name": "Old Buyer"})
+        response = self.exchange("INVOICE", {"reverse_charge": "No"})
+        self.assertIn("place of supply", response["data"]["error"])
+        self.assertEqual(self.exchange("INVOICE", {"place_of_supply_code": "22", "reverse_charge": "No"})["screen"], "ITEM")
+
+    def test_flow_json_matches_endpoint_contract(self):
+        with open(os.path.join(os.path.dirname(__file__), "billzet_invoice_flow.json"), encoding="utf-8") as source:
+            flow_json = json.load(source)
+        self.assertEqual(flow_json["routing_model"]["BUYER"], ["BUYER_DETAILS", "INVOICE"])
+        self.assertEqual(flow_json["routing_model"]["INVOICE"], ["ITEM"])
+        buyer = next(screen for screen in flow_json["screens"] if screen["id"] == "BUYER")
+        item = next(screen for screen in flow_json["screens"] if screen["id"] == "ITEM")
+        self.assertIn("buyer_options", buyer["data"])
+        self.assertIn("product_options", item["data"])
+        self.assertEqual(item["layout"]["children"][0]["children"][-2]["data-source"][0]["id"], "add")
+        for screen in flow_json["screens"]:
+            form = screen["layout"]["children"][0]
+            fields = {child["name"] for child in form.get("children", []) if "name" in child}
+            def inspect(value):
+                if isinstance(value, dict):
+                    if value.get("type") in ("TextInput", "TextArea", "Dropdown"):
+                        self.assertLessEqual(len(value["label"]), 20)
+                    for nested in value.values():
+                        inspect(nested)
+                elif isinstance(value, list):
+                    for nested in value:
+                        inspect(nested)
+                elif isinstance(value, str):
+                    for field in re.findall(r"\$\{data\.([A-Za-z_]+)\}", value):
+                        self.assertIn(field, screen["data"])
+                    for field in re.findall(r"\$\{form\.([A-Za-z_]+)\}", value):
+                        self.assertIn(field, fields)
+            inspect(screen["layout"])
+
+    def test_existing_session_table_is_migrated(self):
+        path = os.path.join(os.path.dirname(self.db_path), f"migration_{uuid.uuid4().hex}.db")
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.execute("""CREATE TABLE meta_invoice_flows (
+                token TEXT PRIMARY KEY, sender TEXT NOT NULL, vendor_id INTEGER NOT NULL,
+                buyer_name TEXT NOT NULL DEFAULT '', invoice_date TEXT NOT NULL DEFAULT '',
+                buyer_json TEXT NOT NULL DEFAULT '{}', items_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'open', result TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        class OldCore:
+            @staticmethod
+            def db_connect():
+                return sqlite3.connect(path)
+        try:
+            self.flow._init_db(OldCore)
+            with closing(sqlite3.connect(path)) as conn:
+                columns = {row[1] for row in conn.execute("PRAGMA table_info(meta_invoice_flows)")}
+            self.assertIn("options_json", columns)
+        finally:
+            os.remove(path)
 
     def test_encrypted_flow_round_trip(self):
         key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -119,6 +227,28 @@ class MetaInvoiceFlowTests(unittest.TestCase):
         encrypted_reply = self.flow._encrypt(reply, recovered_key, recovered_iv)
         flipped_iv = bytes(byte ^ 0xFF for byte in iv)
         self.assertEqual(json.loads(AESGCM(aes_key).decrypt(flipped_iv, base64.b64decode(encrypted_reply), None)), reply)
+
+    def test_public_key_registration_is_opt_in_and_uses_matching_key(self):
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        private_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                        serialization.NoEncryption()).decode()
+        config = {**self.config, "private_key": private_pem, "key_password": ""}
+        logger = Mock()
+        with patch.dict(os.environ, {"BILLZET_META_REGISTER_PUBLIC_KEY": "0"}), patch.object(self.flow.requests, "post") as post:
+            self.assertFalse(self.flow._register_public_key_if_requested(config, logger))
+            post.assert_not_called()
+        with patch.dict(os.environ, {"BILLZET_META_REGISTER_PUBLIC_KEY": "1"}), patch.object(self.flow.requests, "post") as post:
+            self.assertTrue(self.flow._register_public_key_if_requested(config, logger))
+            self.assertEqual(post.call_args.args[0], "https://graph.facebook.com/v25.0/123/whatsapp_business_encryption")
+            public_pem = post.call_args.kwargs["files"]["business_public_key"][1].encode()
+            public_key = serialization.load_pem_public_key(public_pem)
+            self.assertEqual(public_key.public_numbers(), key.public_key().public_numbers())
+            self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer test")
+
+    def test_public_key_registration_rejects_incomplete_configuration(self):
+        with patch.dict(os.environ, {"BILLZET_META_REGISTER_PUBLIC_KEY": "1"}), patch.object(self.flow.requests, "post") as post:
+            self.assertFalse(self.flow._register_public_key_if_requested(self.config, Mock()))
+            post.assert_not_called()
 
     def test_webhook_event_is_claimed_once(self):
         self.assertTrue(self.flow._claim_event(self.core, "wamid.unique-test"))
