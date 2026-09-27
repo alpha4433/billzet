@@ -2372,6 +2372,11 @@ function exportBills(format){const month=document.getElementById('fm').value;con
 def landing():
     return render_template("landing.html")
 
+@app.route("/privacy")
+@app.route("/data-deletion")
+def privacy():
+    return render_template("privacy.html")
+
 @app.route("/dashboard")
 @ca_required
 def dashboard(ca):
