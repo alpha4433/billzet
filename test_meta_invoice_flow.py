@@ -298,6 +298,7 @@ class MetaInvoiceFlowTests(unittest.TestCase):
         self.assertEqual(chat.status_code, 200)
         self.assertIn(b"Interactive preview only", chat.data)
         self.assertIn(b"No invoice, PDF, or vendor record is created", chat.data)
+        self.assertIn(b'id="invoice-date" type="date"', chat.data)
         self.assertNotIn(b"fetch('/test'", chat.data)
         landing = client.get("/")
         self.assertEqual(landing.status_code, 200)
