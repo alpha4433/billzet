@@ -262,6 +262,36 @@ class MetaInvoiceFlowTests(unittest.TestCase):
         self.assertEqual(send.call_args_list[0].args[2]["type"], "text")
         self.assertEqual(send.call_args_list[1].args[2]["document"]["link"], "https://example.test/bill/abc_123")
 
+    def test_dashboard_vendor_can_use_whatsapp_without_chat_registration(self):
+        self.core.save_vendor("ca_added_8888888888", "Dashboard Seller", "UNREGISTERED", "8888888888", "")
+        vendor = self.core.get_vendor("ca_added_8888888888")
+        self.assertEqual(self.flow._find_vendor(self.core, "918888888888")[0], vendor[0])
+
+        def webhook_message(body):
+            payload = json.dumps({"entry": [{"changes": [{"value": {
+                "metadata": {"phone_number_id": "123"},
+                "messages": [{"id": "wamid." + uuid.uuid4().hex, "from": "918888888888",
+                              "type": "text", "text": {"body": body}}],
+            }}]}]}).encode()
+            signature = "sha256=" + hmac.new(b"secret-test", payload, hashlib.sha256).hexdigest()
+            return self.core.app.test_client().post("/meta/webhook", data=payload,
+                headers={"X-Hub-Signature-256": signature, "Content-Type": "application/json"})
+
+        with patch.dict(os.environ, {"BILLZET_META_APP_SECRET": "secret-test",
+                                  "BILLZET_META_PHONE_NUMBER_ID": "123", "BILLZET_META_FLOW_ID": "456"}):
+            with patch.object(self.core, "process", return_value="Registered vendor") as process, \
+                 patch.object(self.flow, "_send_text") as send_text:
+                self.assertEqual(webhook_message("status").status_code, 200)
+                process.assert_called_once_with(vendor[1], "status")
+                send_text.assert_called_once()
+            with patch.object(self.flow, "_send_flow") as send_flow:
+                self.assertEqual(webhook_message("Bill").status_code, 200)
+                send_flow.assert_called_once()
+                self.assertEqual(send_flow.call_args.args[1], "918888888888")
+
+        self.core.save_vendor("ca_added_duplicate", "Duplicate Seller", "UNREGISTERED", "8888888888", "")
+        self.assertIsNone(self.flow._find_vendor(self.core, "918888888888"))
+
     def test_registered_webhook_verifies_challenge_and_signature(self):
         with patch.dict(os.environ, {"BILLZET_META_VERIFY_TOKEN": "verify-test",
                                   "BILLZET_META_APP_SECRET": "secret-test"}):

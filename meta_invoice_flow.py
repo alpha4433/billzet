@@ -47,12 +47,15 @@ def _find_vendor(core, wa_id):
     if vendor:
         return vendor
     number = _digits(wa_id)
+    if len(number) < 10:
+        return None
     with closing(core.db_connect()) as conn:
+        matches = []
         for candidate in conn.execute("SELECT * FROM vendors"):
-            stored = _digits(candidate[4])
+            stored = _digits(candidate[5])
             if stored == number or (len(stored) == 10 and number == "91" + stored):
-                return candidate
-    return None
+                matches.append(candidate)
+    return matches[0] if len(matches) == 1 else None
 
 
 def _api_message(config, to, message):
@@ -498,8 +501,8 @@ def register(app, core):
                         continue
                     sender = _sender_for(wa_id)
                     try:
+                        vendor = _find_vendor(core, wa_id)
                         if text.casefold() == "bill":
-                            vendor = _find_vendor(core, wa_id)
                             if not vendor:
                                 _send_text(config, wa_id, core.process(sender, "register"))
                             elif not config["flow_id"]:
@@ -508,7 +511,7 @@ def register(app, core):
                                 token = _new_session(core, wa_id, vendor)
                                 _send_flow(config, wa_id, token, _buyer_options(core, vendor[0]))
                         else:
-                            _send_text(config, wa_id, core.process(sender, text))
+                            _send_text(config, wa_id, core.process(vendor[1] if vendor else sender, text))
                     except requests.RequestException:
                         app.logger.exception("Meta message delivery failed")
         return jsonify({"success": True})
